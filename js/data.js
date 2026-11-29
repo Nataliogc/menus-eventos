@@ -2,6 +2,17 @@
  * DATA.JS - Centralized storage for menus and items
  */
 
+// APP VERSION — súbela en cada cambio y apunta qué cambió en CHANGELOG.md
+const APP_VERSION = '2.1';
+const APP_VERSION_DATE = '29/11/2026';
+
+function renderAppVersion() {
+    document.querySelectorAll('[data-app-version]').forEach(el => {
+        el.textContent = `Versión ${APP_VERSION} · ${APP_VERSION_DATE}`;
+    });
+}
+document.addEventListener('DOMContentLoaded', renderAppVersion);
+
 // SUPABASE CONFIGURATION
 const SUPABASE_URL = 'https://oqbtaapqfrllfyhrecvt.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_jR4XdQHgyXiZjBaX0NKENw_dlZ_TtyE';
