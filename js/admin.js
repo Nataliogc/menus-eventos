@@ -105,12 +105,68 @@ function showLoginError(msg) {
     el.hidden = !msg;
 }
 
+let signupMode = false;
+
+function toggleSignupMode() {
+    signupMode = !signupMode;
+    showLoginError('');
+    showLoginInfo('');
+    document.getElementById('loginPassword2Group').hidden = !signupMode;
+    document.getElementById('loginPassword2').required = signupMode;
+    document.getElementById('loginPassword').autocomplete = signupMode ? 'new-password' : 'current-password';
+    document.getElementById('loginSub').textContent = signupMode
+        ? 'Elige la contraseña con la que entrarás al panel (mínimo 8 caracteres).'
+        : 'Inicia sesión para editar los menús.';
+    document.getElementById('loginBtn').textContent = signupMode ? 'Crear contraseña' : 'Entrar';
+    document.getElementById('loginSwitch').textContent = signupMode ? 'Ya tengo contraseña: iniciar sesión' : '¿Primera vez? Crear contraseña';
+}
+
+function showLoginInfo(msg) {
+    const el = document.getElementById('loginInfo');
+    el.textContent = msg;
+    el.hidden = !msg;
+}
+
+async function handleSignup() {
+    const email = document.getElementById('loginEmail').value.trim();
+    const p1 = document.getElementById('loginPassword').value;
+    const p2 = document.getElementById('loginPassword2').value;
+    if (p1 !== p2) { showLoginError('Las contraseñas no coinciden.'); return; }
+    const btn = document.getElementById('loginBtn');
+    btn.disabled = true; btn.textContent = 'Creando…';
+    try {
+        const data = await signUpEditor(email, p1);
+        document.getElementById('loginPassword').value = '';
+        document.getElementById('loginPassword2').value = '';
+        if (data.session) {
+            if (await isAuthorizedEditor()) { setEditor(data.user); return; }
+            await signOutEditor();
+            showLoginError('Cuenta creada, pero este correo no tiene permiso para editar los menús.');
+        } else {
+            toggleSignupMode();
+            showLoginInfo(`Te hemos enviado un correo a ${email}. Abre el enlace para confirmar y después inicia sesión aquí.`);
+        }
+    } catch (err) {
+        const m = String(err?.message || err);
+        if (/already registered|already exists/i.test(m)) showLoginError('Ese correo ya tiene contraseña. Inicia sesión.');
+        else if (/password/i.test(m)) showLoginError('La contraseña no es válida: usa al menos 8 caracteres.');
+        else if (/signups? not allowed|disabled/i.test(m)) showLoginError('El registro está desactivado en Supabase. Crea el usuario desde Authentication → Users.');
+        else if (/rate limit/i.test(m)) showLoginError('Demasiados intentos. Espera unos minutos.');
+        else showLoginError('No se pudo crear la contraseña: ' + m);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = signupMode ? 'Crear contraseña' : 'Entrar';
+    }
+}
+
 async function handleLogin(e) {
     e.preventDefault();
+    if (signupMode) { showLoginError(''); return handleSignup(); }
     const btn = document.getElementById('loginBtn');
     const email = document.getElementById('loginEmail').value.trim();
     const password = document.getElementById('loginPassword').value;
     showLoginError('');
+    showLoginInfo('');
     btn.disabled = true; btn.textContent = 'Entrando…';
     try {
         const user = await signInEditor(email, password);

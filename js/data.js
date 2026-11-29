@@ -3,7 +3,7 @@
  */
 
 // APP VERSION — súbela en cada cambio, cambia también ?v= en los <script>/<link> de los HTML y apunta qué cambió en CHANGELOG.md
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 const APP_VERSION_DATE = '29/11/2026';
 
 function renderAppVersion() {
@@ -470,4 +470,15 @@ async function isAuthorizedEditor() {
     if (!user) return false;
     const { data, error } = await supabaseClient.from('menus_editors').select('email').maybeSingle();
     return !error && !!data;
+}
+
+/** First-time setup: the editor chooses their own password. */
+async function signUpEditor(email, password) {
+    if (!supabaseClient) throw new Error('Sin conexión con la nube.');
+    const { data, error } = await supabaseClient.auth.signUp({
+        email, password,
+        options: { emailRedirectTo: location.origin + location.pathname }
+    });
+    if (error) throw error;
+    return data; // data.session is null when e-mail confirmation is required
 }

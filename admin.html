@@ -259,6 +259,10 @@
         .login-card h2 { font-family: var(--serif); font-size: 2rem; font-weight: 600; text-align: center; margin: 0; }
         .login-sub { text-align: center; color: var(--muted); margin: 4px 0 24px; font-size: 0.9rem; }
         .login-error { background: var(--danger-soft); color: var(--danger); padding: 10px 12px; border-radius: 9px; font-size: 0.86rem; margin: 0 0 14px; }
+        .login-info { background: var(--green-soft); color: var(--green); padding: 10px 12px; border-radius: 9px; font-size: 0.86rem; margin: 0 0 14px; }
+        .login-switch { display: block; width: 100%; margin-top: 14px; border: 0; background: none; color: var(--green); font-weight: 600; font-size: 0.88rem; cursor: pointer; padding: 6px; border-radius: 8px; }
+        .login-switch:hover { background: var(--green-soft); }
+        #loginPassword2Group[hidden], #loginInfo[hidden], #loginError[hidden] { display: none; }
         .login-back { display: block; text-align: center; margin-top: 16px; color: var(--muted); font-size: 0.85rem; text-decoration: none; }
         .login-back:hover { color: var(--ink); }
         .login-version { text-align: center; color: var(--faint); font-size: 0.75rem; margin-top: 14px; }
@@ -454,17 +458,23 @@
         <form class="login-card" onsubmit="handleLogin(event)">
             <div class="brand-mark" style="margin:0 auto 14px;">M</div>
             <h2 id="loginTitle">Menús Eventos</h2>
-            <p class="login-sub">Inicia sesión para editar los menús.</p>
+            <p class="login-sub" id="loginSub">Inicia sesión para editar los menús.</p>
             <div class="admin-form-group">
                 <label class="admin-label" for="loginEmail">Correo</label>
                 <input id="loginEmail" type="email" class="admin-input" autocomplete="username" required>
             </div>
             <div class="admin-form-group">
                 <label class="admin-label" for="loginPassword">Contraseña</label>
-                <input id="loginPassword" type="password" class="admin-input" autocomplete="current-password" required>
+                <input id="loginPassword" type="password" class="admin-input" autocomplete="current-password" minlength="8" required>
             </div>
+            <div class="admin-form-group" id="loginPassword2Group" hidden>
+                <label class="admin-label" for="loginPassword2">Repite la contraseña</label>
+                <input id="loginPassword2" type="password" class="admin-input" autocomplete="new-password" minlength="8">
+            </div>
+            <p id="loginInfo" class="login-info" hidden></p>
             <p id="loginError" class="login-error" hidden></p>
             <button id="loginBtn" type="submit" class="btn btn-primary btn-lg" style="width:100%">Entrar</button>
+            <button type="button" class="login-switch" id="loginSwitch" onclick="toggleSignupMode()">¿Primera vez? Crear contraseña</button>
             <a href="index.html" class="login-back">Volver a la web</a>
             <div class="login-version" data-app-version></div>
         </form>
@@ -505,7 +515,7 @@
         </div>
     </div>
 
-    <script src="js/data.js?v=2.3"></script>
-    <script src="js/admin.js?v=2.3"></script>
+    <script src="js/data.js?v=2.4"></script>
+    <script src="js/admin.js?v=2.4"></script>
 </body>
 </html>
