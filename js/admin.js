@@ -58,7 +58,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (cloudLoaded) {
         console.log("Datos cargados desde la nube");
     } else {
-        showToast('No se pudo conectar con la nube: trabajando con datos locales', '#f59e0b');
+        showToast('Sin conexión con la nube: trabajando con los datos guardados en este navegador', '#9C7424');
+        document.getElementById('syncStateTitle').textContent = 'Sin conexión';
+        document.getElementById('syncStateText').textContent = 'Se muestran los datos de este navegador. Puede que no sean los últimos.';
+        document.getElementById('syncState').classList.add('dirty');
     }
 });
 
@@ -79,17 +82,22 @@ function persistLocal() {
 }
 
 function updateDirtyBadge() {
-    let badge = document.getElementById('dirtyBadge');
-    if (!badge) {
-        badge = document.createElement('div');
-        badge.id = 'dirtyBadge';
-        badge.style.cssText = 'position:fixed; top:1rem; right:1.5rem; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:6px 14px; border-radius:99px; font-size:0.8rem; font-weight:600; z-index:900; cursor:pointer; display:none;';
-        badge.textContent = '● Cambios sin subir a la nube — pulsa para guardar';
-        badge.onclick = exportConfig;
-        document.body.appendChild(badge);
-    }
-    badge.style.display = hasUnsyncedChanges ? 'block' : 'none';
+    const box = document.getElementById('syncState');
+    if (!box) return;
+    box.classList.toggle('dirty', hasUnsyncedChanges);
+    document.getElementById('syncStateTitle').textContent = hasUnsyncedChanges ? 'Cambios sin subir' : 'Todo guardado';
+    document.getElementById('syncStateText').textContent = hasUnsyncedChanges
+        ? 'Solo están en este navegador. Pulsa «Guardar en la nube» para que los vea todo el equipo.'
+        : 'Los cambios están en la nube.';
+    const btn = document.getElementById('btnSave');
+    if (btn) btn.className = hasUnsyncedChanges ? 'btn btn-primary' : 'btn btn-secondary';
 }
+
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('exportModal')?.classList.contains('active')) closeExportModal();
+    else if (document.getElementById('adminModal')?.classList.contains('active')) closeModal();
+});
 
 window.addEventListener('beforeunload', e => {
     if (hasUnsyncedChanges) { e.preventDefault(); e.returnValue = ''; }
@@ -104,33 +112,28 @@ function resetToDefaults() {
     }
 }
 
+const TAB_INFO = {
+    menus: { title: 'Menús', desc: 'Precios, platos y secciones de cada menú.', add: 'Nuevo menú' },
+    catalog: { title: 'Catálogo de platos', desc: 'Todos los platos con sus ingredientes, alérgenos y suplementos.', add: 'Nuevo plato' },
+    hotels: { title: 'Hoteles', desc: 'Datos de contacto y logo que aparecen en presupuestos y cartas.', add: 'Nuevo hotel' },
+    presentation: { title: 'Generar carta', desc: 'Elige el hotel y los menús, y obtén la carta lista para imprimir.', add: null }
+};
+
 function switchTab(tab) {
     currentTab = tab;
-    
-    // Update Nav UI
     document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
     document.getElementById(`nav-${tab}`).classList.add('active');
-    
-    // Update Content UI
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
     document.getElementById(`tab-${tab}`).classList.add('active');
-    
-    // Update Header
-    const titles = {
-        menus: 'Gestión de Menús',
-        catalog: 'Catálogo de Platos',
-        hotels: 'Hoteles',
-        presentation: 'Generar Carta'
-    };
-    const descs = {
-        menus: 'Crea y modifica la estructura de precios y platos para cada menú.',
-        catalog: 'Gestiona la base de datos de platos, ingredientes y alérgenos.',
-        hotels: 'Configura los datos de contacto y logos de tus establecimientos.',
-        presentation: 'Prepara la carta de presentación lista para imprimir.'
-    };
-    document.getElementById('tabTitle').textContent = titles[tab];
-    document.getElementById('tabDesc').textContent = descs[tab];
-    
+
+    const info = TAB_INFO[tab];
+    document.getElementById('tabTitle').textContent = info.title;
+    document.getElementById('tabDesc').textContent = info.desc;
+    const add = document.getElementById('btnAddNew');
+    add.hidden = !info.add;
+    if (info.add) document.getElementById('btnAddNewLabel').textContent = info.add;
+    document.getElementById('btnPremium').hidden = tab !== 'menus';
+
     renderCurrentTab();
 }
 
@@ -143,27 +146,36 @@ function renderCurrentTab() {
 
 // --- RENDERING ---
 
+const ICON = name => `<svg class="i"><use href="#i-${name}"/></svg>`;
+
 function renderMenus() {
     const grid = document.getElementById('menusGrid');
     grid.innerHTML = '';
-    
+    if (!localMenus.length) {
+        grid.innerHTML = '<div class="empty" style="grid-column:1/-1">Aún no hay menús. Crea el primero con «Nuevo menú».</div>';
+        return;
+    }
+
     localMenus.forEach((menu, idx) => {
-        const card = document.createElement('div');
-        card.className = 'admin-card';
+        const visibleSecs = menu.sections.filter(s => !s.hidden).length;
+        const card = document.createElement('article');
+        card.className = `admin-card${menu.hidden ? ' is-hidden' : ''}`;
         card.innerHTML = `
-            <h3>
-                ${escapeHtml(menu.name)}
-                ${menu.hidden ? '<span style="background:#fee2e2; color:#ef4444; font-size:0.6rem; padding:2px 6px; border-radius:4px; font-weight:700; text-transform:uppercase; margin-left:8px;">Oculto</span>' : ''}
-                <div class="actions">
-                    <button class="btn-icon" title="Editar" onclick="editMenu(${idx})">✏️</button>
-                    <button class="btn-icon" title="Duplicar" onclick="duplicateMenu(${idx})">📄</button>
-                    <button class="btn-icon btn-danger" title="Eliminar" onclick="deleteMenu(${idx})">🗑️</button>
+            <div class="card-top">
+                <h3 class="card-name">${escapeHtml(menu.name)}</h3>
+                <span class="card-price">${(Number(menu.price) || 0).toFixed(2).replace('.', ',')} €</span>
+            </div>
+            <p class="card-desc">${escapeHtml(menu.desc || '')}</p>
+            <div class="card-foot">
+                <div class="card-meta">
+                    ${menu.hidden ? `<span class="chip chip-hidden">${ICON('eye-off')}Oculto</span>` : ''}
+                    <span>${visibleSecs} ${visibleSecs === 1 ? 'sección' : 'secciones'}</span>
                 </div>
-            </h3>
-            <p style="font-weight:600; color:var(--accent);">${(Number(menu.price) || 0).toFixed(2)}€</p>
-            <p style="font-size:0.9rem; color:#64748b; height:40px; overflow:hidden;">${escapeHtml(menu.desc)}</p>
-            <div style="margin-top:1rem; font-size:0.8rem; color:#94a3b8;">
-                ${menu.sections.length} secciones configuradas
+                <div class="actions">
+                    <button class="btn-icon" title="Editar" aria-label="Editar ${escapeHtml(menu.name)}" onclick="editMenu(${idx})">${ICON('edit')}</button>
+                    <button class="btn-icon" title="Duplicar" aria-label="Duplicar ${escapeHtml(menu.name)}" onclick="duplicateMenu(${idx})">${ICON('copy')}</button>
+                    <button class="btn-icon btn-danger" title="Eliminar" aria-label="Eliminar ${escapeHtml(menu.name)}" onclick="deleteMenu(${idx})">${ICON('trash')}</button>
+                </div>
             </div>
         `;
         grid.appendChild(card);
@@ -173,84 +185,80 @@ function renderMenus() {
 function renderCatalog() {
     const tbody = document.getElementById('catalogTableBody');
     tbody.innerHTML = '';
-    
+
     const searchTerm = document.getElementById('catalogSearch')?.value.toLowerCase() || '';
     const categoryFilter = document.getElementById('catalogCategoryFilter')?.value || 'all';
 
-    // Group dishes by category
     const grouped = {};
-    CATEGORIES_LIST.forEach(c => grouped[c] = []);
-    grouped['Sin categoría'] = [];
-    
+    [...CATEGORIES_LIST, 'Sin categoría'].forEach(c => grouped[c] = []);
+
     localCatalog.forEach((item, idx) => {
         const cat = item.category || 'Sin categoría';
-        
-        // Apply filters
         const matchesSearch = [item.t, item.desc, item.ing].some(v => (v || '').toLowerCase().includes(searchTerm));
-        const matchesCategory = (categoryFilter === 'all' || cat === categoryFilter);
-
-        if (matchesSearch && matchesCategory) {
-            if (!grouped[cat]) grouped[cat] = [];
-            grouped[cat].push({ ...item, originalIdx: idx });
-        }
+        const matchesCategory = categoryFilter === 'all' || cat === categoryFilter;
+        if (matchesSearch && matchesCategory) (grouped[cat] = grouped[cat] || []).push({ ...item, originalIdx: idx });
     });
-    
-    [...CATEGORIES_LIST, 'Sin categoría'].forEach(cat => {
-        if (grouped[cat] && grouped[cat].length > 0) {
-            // Sort items alphabetically within category
-            grouped[cat].sort((a, b) => a.t.localeCompare(b.t));
 
-            // Add a header row for the category
-            const headerRow = document.createElement('tr');
-            headerRow.innerHTML = `<td colspan="4" style="background: #f8fafc; font-weight: bold; color: #475569; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; padding: 10px 15px;">${cat}</td>`;
-            tbody.appendChild(headerRow);
-            
-            grouped[cat].forEach(item => {
-                const row = document.createElement('tr');
-                row.innerHTML = `
-                    <td>
-                        <strong>${escapeHtml(item.t)}</strong><br>
-                        <small style="color:#64748b">${escapeHtml(item.desc || '')}</small>
-                        ${item.ing ? `<br><small style="color:#94a3b8">Ing: ${escapeHtml(item.ing)}</small>` : ''}
-                    </td>
-                    <td>${Number(item.sup) ? `<span class="badge-sup">+${Number(item.sup).toFixed(2)}€</span>` : '-'}</td>
-                    <td><small>${parseAllergenIds(item.al).map(id => `${id} ${ALLERGEN_NAMES[id]}`).join(', ') || '<span style="color:#cbd5e1">Sin alérgenos</span>'}</small></td>
-                    <td>
-                        <div class="actions">
-                            <button class="btn-icon" onclick="editCatalogItem(${item.originalIdx})">✏️</button>
-                            <button class="btn-icon btn-danger" onclick="deleteCatalogItem(${item.originalIdx})">🗑️</button>
-                        </div>
-                    </td>
-                `;
-                tbody.appendChild(row);
-            });
-        }
+    let shown = 0;
+    Object.keys(grouped).forEach(cat => {
+        const list = grouped[cat];
+        if (!list.length) return;
+        list.sort((a, b) => a.t.localeCompare(b.t));
+        shown += list.length;
+
+        const headerRow = document.createElement('tr');
+        headerRow.innerHTML = `<td colspan="4" class="cat-row">${escapeHtml(cat === 'Entrante' ? 'Entrantes' : cat === 'Postre' ? 'Postres' : cat)} <span style="font-family:var(--sans); font-size:0.8rem; color:var(--faint); font-weight:500;">${list.length}</span></td>`;
+        tbody.appendChild(headerRow);
+
+        list.forEach(item => {
+            const alIds = parseAllergenIds(item.al);
+            const sup = Number(item.sup) || 0;
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>
+                    <div class="dish-name">${escapeHtml(item.t)}</div>
+                    ${item.desc ? `<div class="dish-sub">${escapeHtml(item.desc)}</div>` : ''}
+                    ${item.ing ? `<div class="dish-sub" style="color:var(--faint)">${escapeHtml(item.ing)}</div>` : ''}
+                </td>
+                <td>${sup ? `<span class="badge-sup">+${sup.toFixed(2).replace('.', ',')} €</span>` : '<span style="color:var(--faint)">—</span>'}</td>
+                <td>${alIds.length
+                    ? `<div class="al-list">${alIds.map(id => `<span class="al-chip">${id} ${ALLERGEN_NAMES[id]}</span>`).join('')}</div>`
+                    : '<span style="color:var(--faint); font-size:0.82rem;">Sin alérgenos</span>'}</td>
+                <td>
+                    <div class="actions" style="justify-content:flex-end">
+                        <button class="btn-icon" title="Editar" aria-label="Editar ${escapeHtml(item.t)}" onclick="editCatalogItem(${item.originalIdx})">${ICON('edit')}</button>
+                        <button class="btn-icon btn-danger" title="Eliminar" aria-label="Eliminar ${escapeHtml(item.t)}" onclick="deleteCatalogItem(${item.originalIdx})">${ICON('trash')}</button>
+                    </div>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
     });
+
+    if (!shown) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:40px; color:var(--muted);">Ningún plato coincide con la búsqueda.</td></tr>`;
+    }
 }
 
 function renderHotels() {
     const grid = document.getElementById('hotelsGrid');
     grid.innerHTML = '';
-    
+
     Object.keys(localHotels).forEach(key => {
         const hotel = localHotels[key];
-        const card = document.createElement('div');
-        card.className = 'admin-card';
+        const card = document.createElement('article');
+        card.className = 'admin-card hotel-card';
         card.innerHTML = `
-            <div style="display:flex; align-items:center; gap:20px;">
-                <img src="${escapeHtml(hotel.logoPath || '')}" onerror="this.style.visibility='hidden'" style="width:80px; height:60px; object-fit:contain; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:4px;">
-                <div style="flex:1">
-                    <h3 style="margin:0 0 5px 0">${escapeHtml(hotel.name)}</h3>
-                    <div style="font-size:0.85rem; color:#64748b; line-height:1.4">
-                        ${escapeHtml(hotel.address)}<br>
-                        ${escapeHtml(hotel.tel)}<br>
-                        <a href="${escapeHtml(hotelWebUrl(hotel.web))}" target="_blank" rel="noopener" style="color:#f59e0b">${escapeHtml(hotel.web)}</a>
-                    </div>
-                </div>
-                <div class="actions">
-                    <button class="btn-icon" onclick="editHotel('${key}')">✏️</button>
-                    <button class="btn-icon btn-danger" onclick="deleteHotel('${key}')">🗑️</button>
-                </div>
+            <img class="hotel-logo" src="${escapeHtml(hotel.logoPath || '')}" alt="" onerror="this.style.visibility='hidden'">
+            <div class="hotel-info">
+                <h3 class="card-name">${escapeHtml(hotel.name)}</h3>
+                ${escapeHtml(hotel.address)}<br>
+                ${escapeHtml(hotel.tel)}<br>
+                <a href="${escapeHtml(hotelWebUrl(hotel.web))}" target="_blank" rel="noopener">${escapeHtml(hotel.web)}</a>
+            </div>
+            <div class="actions" style="flex-direction:column">
+                <button class="btn-icon" title="Editar" aria-label="Editar ${escapeHtml(hotel.name)}" onclick="editHotel('${escapeHtml(key)}')">${ICON('edit')}</button>
+                <button class="btn-icon btn-danger" title="Eliminar" aria-label="Eliminar ${escapeHtml(hotel.name)}" onclick="deleteHotel('${escapeHtml(key)}')">${ICON('trash')}</button>
             </div>
         `;
         grid.appendChild(card);
@@ -280,11 +288,11 @@ function editMenu(idx) {
         
         if (useCatalog) {
             dishesHtml = `
-                <p style="font-size:0.8rem; color:#64748b; margin-top:5px; background:#f1f5f9; padding:10px; border-radius:6px; border:1px dashed #cbd5e1;">
+                <p style="font-size:0.8rem; color:var(--muted); margin-top:5px; background:var(--paper); padding:10px; border-radius:6px; border:1px dashed var(--line-strong);">
                     <i>Esta sección está configurada para mostrar automáticamente <b>todo el Catálogo General de Platos</b>.</i>
                 </p>
                 <div style="margin-top:10px;">
-                    <label style="font-size:0.75rem; color:#f59e0b; cursor:pointer; display:flex; align-items:center; gap:5px;">
+                    <label style="font-size:0.75rem; color:var(--green); cursor:pointer; display:flex; align-items:center; gap:5px;">
                         <input type="checkbox" name="sec_toggle_catalog_${sIdx}" onchange="reopenAfterSave = true; this.form.requestSubmit()"> 
                         Cambiar a Selección Manual
                     </label>
@@ -300,18 +308,18 @@ function editMenu(idx) {
                         <select class="admin-select" name="sec_${sIdx}_dish_${dIdx}" style="font-size:0.85rem">
                             ${getCatalogOptionsHtml(dishTitle, sec.title)}
                         </select>
-                        <button type="button" class="btn-icon btn-danger" onclick="this.parentElement.remove()">🗑️</button>
+                        <button type="button" class="btn-icon btn-danger" onclick="this.parentElement.remove()"><svg class="i"><use href="#i-trash"/></svg></button>
                     </div>
                 `;
             });
             dishesHtml += `
                 <div style="margin-top:15px;">
-                    <button type="button" class="btn-secondary" style="font-size:0.8rem; padding:6px 12px; border-color:#cbd5e1; display:flex; align-items:center; gap:5px;" onclick="addDishField(${sIdx})">
-                        <span style="font-size:1.2rem; font-weight:bold; color:#f59e0b;">+</span> Añadir otro plato a esta sección
+                    <button type="button" class="btn btn-secondary" style="font-size:0.8rem; padding:6px 12px; border-color:var(--line-strong); display:flex; align-items:center; gap:5px;" onclick="addDishField(${sIdx})">
+                        <span style="font-size:1.2rem; font-weight:bold; color:var(--green);">+</span> Añadir otro plato a esta sección
                     </button>
                 </div>
-                <div style="margin-top:15px; padding-top:10px; border-top:1px dashed #e2e8f0;">
-                    <label style="font-size:0.75rem; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:5px;">
+                <div style="margin-top:15px; padding-top:10px; border-top:1px dashed var(--line);">
+                    <label style="font-size:0.75rem; color:var(--muted); cursor:pointer; display:flex; align-items:center; gap:5px;">
                         <input type="checkbox" name="sec_use_catalog_${sIdx}" onchange="reopenAfterSave = true; this.form.requestSubmit()"> Usar todo el catálogo (Desactiva selección manual)
                     </label>
                 </div>
@@ -319,11 +327,11 @@ function editMenu(idx) {
         }
 
         sectionsHtml += `
-            <div class="section-item" style="border-left: 4px solid #f59e0b; background: #fff; padding: 1.5rem; margin-bottom: 1.5rem; border-radius:8px; border:1px solid #e2e8f0;">
-                <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:8px;">
-                    <button type="button" class="btn-icon" title="Subir" ${sIdx === 0 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, -1)">▲</button>
-                    <button type="button" class="btn-icon" title="Bajar" ${sIdx === menu.sections.length - 1 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, 1)">▼</button>
-                    <button type="button" class="btn-icon btn-danger" title="Eliminar sección" onclick="removeSection(${idx}, ${sIdx})">🗑️</button>
+            <div class="section-item" style="border-left: 4px solid var(--green); background: #fff; padding: 1.5rem; margin-bottom: 1.5rem; border-radius:8px; border:1px solid var(--line);">
+                <div style="position:absolute; top:12px; right:12px; display:flex; gap:2px;">
+                    <button type="button" class="btn-icon" title="Subir" ${sIdx === 0 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, -1)"><svg class="i"><use href="#i-chev-up"/></svg></button>
+                    <button type="button" class="btn-icon" title="Bajar" ${sIdx === menu.sections.length - 1 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, 1)"><svg class="i"><use href="#i-chev-down"/></svg></button>
+                    <button type="button" class="btn-icon btn-danger" title="Eliminar sección" onclick="removeSection(${idx}, ${sIdx})"><svg class="i"><use href="#i-trash"/></svg></button>
                 </div>
                 <div class="admin-form-group">
                     <label class="admin-label">Título de la Sección</label>
@@ -344,7 +352,7 @@ function editMenu(idx) {
                         <input type="number" class="admin-input" name="sec_limit_${sIdx}" value="${sec.limit || ''}" style="font-size:0.85rem" placeholder="Ej. 1">
                     </div>
                     <div style="flex:1; display:flex; align-items:flex-end; padding-bottom:8px;">
-                        <label style="font-size:0.75rem; color:#ef4444; cursor:pointer; display:flex; align-items:center; gap:5px; font-weight:600;">
+                        <label style="font-size:0.75rem; color:var(--danger); cursor:pointer; display:flex; align-items:center; gap:5px; font-weight:600;">
                             <input type="checkbox" name="sec_hidden_${sIdx}" ${sec.hidden ? 'checked' : ''}> Ocultar
                         </label>
                     </div>
@@ -366,8 +374,8 @@ function editMenu(idx) {
                 <input type="number" step="0.01" class="admin-input" name="price" value="${menu.price}" required>
             </div>
             <div class="admin-form-group" style="display:flex; align-items:flex-end; padding-bottom:10px;">
-                <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; color:#ef4444; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" name="menu_hidden" ${menu.hidden ? 'checked' : ''}> OCULTAR MENÚ
+                <label style="display:flex; align-items:center; gap:8px; font-size:0.85rem; color:var(--danger); font-weight:600; cursor:pointer;">
+                    <input type="checkbox" name="menu_hidden" ${menu.hidden ? 'checked' : ''}> Ocultar menú
                 </label>
             </div>
             <div style="display:none;">
@@ -379,7 +387,7 @@ function editMenu(idx) {
             <textarea class="admin-textarea" name="desc" rows="2">${escapeHtml(menu.desc)}</textarea>
         </div>
         ${sectionsHtml}
-        <button type="button" class="btn-secondary" style="width:100%; border-style:dashed;" onclick="addSection(${idx})">+ Añadir sección</button>
+        <button type="button" class="btn btn-secondary" style="width:100%; border-style:dashed;" onclick="addSection(${idx})">+ Añadir sección</button>
     `;
     openModal(`Editar ${menu.name}`);
 }
@@ -393,7 +401,7 @@ function addDishField(sIdx) {
         <select class="admin-select" name="sec_${sIdx}_newdish" style="font-size:0.85rem">
             ${getCatalogOptionsHtml('', sectionTitle)}
         </select>
-        <button type="button" class="btn-icon btn-danger" onclick="this.parentElement.remove()">🗑️</button>
+        <button type="button" class="btn-icon btn-danger" onclick="this.parentElement.remove()"><svg class="i"><use href="#i-trash"/></svg></button>
     `;
     container.insertBefore(div, container.lastElementChild);
 }
@@ -465,7 +473,7 @@ function editCatalogItem(idx) {
     const allergensHtml = ALLERGENS_LIST.map(a => {
         const isChecked = currentIds.includes(a.id) ? 'checked' : '';
         return `
-            <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; background:#f1f5f9; padding:5px 10px; border-radius:6px; cursor:pointer;">
+            <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; background:var(--paper); padding:5px 10px; border-radius:6px; cursor:pointer;">
                 <input type="checkbox" name="allergens" value="${a.id}" ${isChecked}> ${a.id}. ${a.name}
             </label>
         `;
@@ -498,7 +506,7 @@ function editCatalogItem(idx) {
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Alérgenos (Selecciona los que correspondan)</label>
-            <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; background:#fff; border:1px solid #e2e8f0; padding:15px; border-radius:8px;">
+            <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; background:#fff; border:1px solid var(--line); padding:15px; border-radius:8px;">
                 ${allergensHtml}
             </div>
         </div>
@@ -529,11 +537,11 @@ function editHotel(key) {
         <div class="admin-form-group">
             <label class="admin-label">Logo del Hotel</label>
             <div style="display:flex; align-items:center; gap:15px;">
-                <img id="logoPreview" src="${hotel.logoPath || 'img/placeholder-logo.png'}" style="height:60px; width:auto; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px; padding:5px;">
+                <img id="logoPreview" src="${hotel.logoPath || 'img/placeholder-logo.png'}" style="height:60px; width:auto; background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:5px;">
                 <input type="file" id="logoFile" accept="image/*" class="admin-input" style="font-size:0.8rem">
                 <input type="hidden" name="logoPath" id="logoBase64" value="${hotel.logoPath || ''}">
             </div>
-            <p style="font-size:0.7rem; color:#64748b; margin-top:5px;">Se recomienda formato PNG con fondo transparente.</p>
+            <p style="font-size:0.7rem; color:var(--muted); margin-top:5px;">Se recomienda formato PNG con fondo transparente.</p>
         </div>
     `;
     
@@ -788,7 +796,7 @@ function importBackup() {
     input.click();
 }
 
-function showToast(msg, color = '#10b981') {
+function showToast(msg, color = '#2D5A27') {
     const toast = document.createElement('div');
     toast.style.cssText = `
         position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
@@ -810,7 +818,7 @@ function openCreateModal() {
     
     if (currentTab === 'catalog') {
         const allergensHtml = ALLERGENS_LIST.map(a => `
-            <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; background:#f1f5f9; padding:5px 10px; border-radius:6px; cursor:pointer;">
+            <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; background:var(--paper); padding:5px 10px; border-radius:6px; cursor:pointer;">
                 <input type="checkbox" name="allergens" value="${a.id}"> ${a.id}. ${a.name}
             </label>
         `).join('');
@@ -841,7 +849,7 @@ function openCreateModal() {
             </div>
             <div class="admin-form-group">
                 <label class="admin-label">Alérgenos (Selecciona los que correspondan)</label>
-                <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; background:#fff; border:1px solid #e2e8f0; padding:15px; border-radius:8px;">
+                <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; background:#fff; border:1px solid var(--line); padding:15px; border-radius:8px;">
                     ${allergensHtml}
                 </div>
             </div>
@@ -862,7 +870,7 @@ function openCreateModal() {
                 <label class="admin-label">Descripción</label>
                 <textarea class="admin-textarea" name="desc" rows="2" placeholder="Breve descripción publicitaria"></textarea>
             </div>
-            <p style="font-size:0.8rem; color:#64748b; margin-top:10px;"><i>* El nuevo menú se creará con una estructura base de 4 secciones (Entrantes, 1º, 2º, Postre) que podrás editar después.</i></p>
+            <p style="font-size:0.8rem; color:var(--muted); margin-top:10px;"><i>* El nuevo menú se creará con una estructura base de 4 secciones (Entrantes, 1º, 2º, Postre) que podrás editar después.</i></p>
         `;
         openModal('Añadir Nuevo Menú');
     }
@@ -891,7 +899,7 @@ function openCreateModal() {
             <div class="admin-form-group">
                 <label class="admin-label">Logo del Hotel</label>
                 <div style="display:flex; align-items:center; gap:15px;">
-                    <img id="logoPreview" src="img/placeholder-logo.png" style="height:60px; width:auto; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px; padding:5px;">
+                    <img id="logoPreview" src="img/placeholder-logo.png" style="height:60px; width:auto; background:var(--paper); border:1px solid var(--line); border-radius:4px; padding:5px;">
                     <input type="file" id="logoFile" accept="image/*" class="admin-input" style="font-size:0.8rem">
                     <input type="hidden" name="logoPath" id="logoBase64" value="">
                 </div>
@@ -949,30 +957,49 @@ function deleteHotel(key) {
 // --- EXPORT ---
 
 async function exportConfig() {
-    // Save to localStorage as backup
     persistLocal();
 
-    // SAVE TO CLOUD (SUPABASE)
-    const btn = document.querySelector('[onclick="exportConfig()"]');
-    const originalText = btn ? btn.innerHTML : '';
-    if (btn) btn.innerHTML = '⌛ Guardando...';
+    const btn = document.getElementById('btnSave');
+    const label = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = 'Guardando…'; }
 
     const success = await saveCloudData(localMenus, localCatalog, localHotels);
 
-    if (btn) btn.innerHTML = originalText;
+    if (btn) { btn.disabled = false; btn.innerHTML = label; }
 
     if (success) {
         hasUnsyncedChanges = false;
         updateDirtyBadge();
-        alert("¡Éxito! Los cambios se han guardado en la NUBE y están activos para todo el mundo.");
+        showToast('Guardado en la nube. Ya está visible para todo el equipo.');
     } else {
-        alert("Los cambios se han guardado LOCALMENTE en este navegador, pero no se pudieron subir a la nube. Revisa tu conexión.");
-        
-        // Manual fallback logic
+        const err = window.lastCloudError;
+        const reason = describeCloudError(err);
+        document.getElementById('exportReason').innerHTML = reason;
         const configText = `/** DATA.JS - Manual Export */\nconst MENUS_DATA_DEFAULT = ${JSON.stringify(localMenus)};\nconst CATALOG_ITEMS_DEFAULT = ${JSON.stringify(localCatalog)};\nconst HOTELS_DEFAULT = ${JSON.stringify(localHotels)};`;
         document.getElementById('exportDataJs').textContent = configText;
         document.getElementById('exportModal').classList.add('active');
     }
+}
+
+/** Turn a Supabase/network error into a plain explanation. */
+function describeCloudError(err) {
+    if (!window.supabase || !supabaseClient) {
+        return 'No se pudo cargar la conexión con la nube (puede que no haya internet o que un bloqueador lo impida).';
+    }
+    if (!err) return 'La nube no respondió.';
+    const msg = String(err.message || err);
+    const code = err.code || '';
+    let text = 'La nube rechazó el guardado.';
+    if (code === '42501' || /row-level security|permission denied/i.test(msg)) {
+        text = 'La base de datos no permite guardar desde la web: falta el permiso de escritura (política RLS) en la tabla <b>menus_config</b> de Supabase.';
+    } else if (code === '42P01' || /does not exist/i.test(msg)) {
+        text = 'No existe la tabla <b>menus_config</b> en Supabase.';
+    } else if (/Failed to fetch|NetworkError|network/i.test(msg)) {
+        text = 'No hay conexión con la nube. Revisa internet e inténtalo de nuevo.';
+    } else if (/payload|too large|413/i.test(msg)) {
+        text = 'Los datos son demasiado grandes (normalmente por un logo muy pesado). Usa un logo más pequeño.';
+    }
+    return `${text}<br><span style="color:var(--faint); font-size:0.8rem;">Detalle técnico: ${escapeHtml(code ? code + ' · ' : '')}${escapeHtml(msg)}</span>`;
 }
 
 function closeExportModal() {
@@ -999,41 +1026,67 @@ function renderPresentation() {
     const menuContainer = document.getElementById('presMenuSelector');
     if (!hotelContainer || !menuContainer) return;
 
-    // Render Hotel Selector
-    hotelContainer.innerHTML = '';
-    Object.keys(localHotels).forEach((key, idx) => {
+    const previousHotel = document.querySelector('input[name="presHotel"]:checked')?.value;
+    const hotelKeys = Object.keys(localHotels);
+    const selectedHotel = hotelKeys.includes(previousHotel) ? previousHotel : hotelKeys[0];
+
+    hotelContainer.innerHTML = hotelKeys.map(key => {
         const hotel = localHotels[key];
-        const div = document.createElement('label');
-        div.style.display = 'flex'; div.style.alignItems = 'center'; div.style.gap = '10px';
-        div.style.padding = '12px'; div.style.background = '#f8fafc'; div.style.borderRadius = '8px';
-        div.style.cursor = 'pointer'; div.style.border = '1px solid #e2e8f0';
-        
-        div.innerHTML = `
-            <input type="radio" name="presHotel" value="${key}" ${idx === 0 ? 'checked' : ''} style="accent-color: #f59e0b;">
-            <img src="${hotel.logoPath || 'img/placeholder-logo.png'}" style="height:30px; width:50px; object-fit:contain;">
-            <span style="font-weight:600; color:#334155;">${escapeHtml(hotel.name)}</span>
-        `;
-        hotelContainer.appendChild(div);
-    });
+        return `<label class="choice choice-radio">
+            <input type="radio" name="presHotel" value="${escapeHtml(key)}" ${key === selectedHotel ? 'checked' : ''} onchange="updatePresSummary()">
+            <span class="tick"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></span>
+            <img class="choice-logo" src="${escapeHtml(hotel.logoPath || '')}" alt="" onerror="this.style.visibility='hidden'">
+            <span class="choice-name">${escapeHtml(hotel.name)}</span>
+        </label>`;
+    }).join('');
 
-    // Render Menu Selector (Checkboxes)
-    menuContainer.innerHTML = '';
-    localMenus.forEach(menu => {
-        if (menu.hidden) return;
-        const div = document.createElement('label');
-        div.style.display = 'flex'; div.style.alignItems = 'center'; div.style.gap = '10px';
-        div.style.padding = '12px'; div.style.background = '#f8fafc'; div.style.borderRadius = '8px';
-        div.style.cursor = 'pointer'; div.style.border = '1px solid #e2e8f0';
+    const previouslyChecked = new Set([...document.querySelectorAll('.pres-menu-cb:checked')].map(cb => cb.value));
+    const firstRender = !menuContainer.children.length;
 
-        div.innerHTML = `
-            <input type="checkbox" class="pres-menu-cb" value="${menu.id}" checked style="accent-color: #f59e0b;">
-            <div style="display:flex; flex-direction:column;">
-                <span style="font-weight:600; color:#334155;">${escapeHtml(menu.name)}</span>
-                <span style="font-size:0.75rem; color:#64748b;">${(Number(menu.price) || 0).toFixed(2)}€</span>
-            </div>
-        `;
-        menuContainer.appendChild(div);
-    });
+    menuContainer.innerHTML = localMenus.filter(m => !m.hidden).map(menu => {
+        const checked = firstRender || previouslyChecked.has(String(menu.id));
+        return `<label class="choice">
+            <input type="checkbox" class="pres-menu-cb" value="${menu.id}" ${checked ? 'checked' : ''} onchange="updatePresSummary()">
+            <span class="tick"><svg viewBox="0 0 24 24"><use href="#i-check"/></svg></span>
+            <span>
+                <span class="choice-name" style="display:block">${escapeHtml(menu.name)}</span>
+                <span class="choice-sub">${(Number(menu.price) || 0).toFixed(2).replace('.', ',')} €</span>
+            </span>
+        </label>`;
+    }).join('') || '<div class="empty" style="grid-column:1/-1">No hay menús visibles.</div>';
+
+    updatePresSummary();
+}
+
+function setAllPresMenus(value) {
+    document.querySelectorAll('.pres-menu-cb').forEach(cb => { cb.checked = value; });
+    updatePresSummary();
+}
+
+/** Live preview of the cover and a summary of what will be printed. */
+function updatePresSummary() {
+    const cover = document.getElementById('presCoverPreview');
+    const list = document.getElementById('presSummary');
+    if (!cover || !list) return;
+
+    const hotel = localHotels[document.querySelector('input[name="presHotel"]:checked')?.value] || {};
+    const title = (document.getElementById('presTitle')?.value || '').trim() || 'EVENTOS';
+    const client = (document.getElementById('presClient')?.value || '').trim();
+    const date = document.getElementById('presDate')?.value || '';
+    const count = document.querySelectorAll('.pres-menu-cb:checked').length;
+    const menuPages = Math.ceil(count / 2);
+
+    cover.innerHTML = `
+        ${hotel.logoPath ? `<img src="${escapeHtml(hotel.logoPath)}" alt="" onerror="this.style.display='none'">` : ''}
+        <div class="summary-cover-title">${escapeHtml(title)}</div>
+        ${client ? `<div class="summary-cover-client">${escapeHtml(client)}</div>` : ''}
+        ${date ? `<div class="summary-cover-date">${escapeHtml(formatDateEs(date))}</div>` : ''}
+    `;
+    list.innerHTML = `
+        <li><span>Hotel</span><span>${escapeHtml(hotel.name || '—')}</span></li>
+        <li><span>Menús</span><span>${count}</span></li>
+        <li><span>Páginas</span><span>${count ? `portada + ${menuPages}` : '—'}</span></li>
+    `;
 }
 
 function generateFromAdmin() {

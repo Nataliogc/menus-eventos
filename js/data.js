@@ -414,7 +414,8 @@ async function loadCloudData() {
 }
 
 async function saveCloudData(menus, catalog, hotels) {
-    if (!supabaseClient) return;
+    window.lastCloudError = null;
+    if (!supabaseClient) return false;
     const payload = { menus, catalog, hotels };
     try {
         const { error } = await supabaseClient.from('menus_config').upsert({ id: 1, data: payload, updated_at: new Date() });
@@ -423,6 +424,7 @@ async function saveCloudData(menus, catalog, hotels) {
         return true;
     } catch (e) {
         console.error("Cloud save failed", e);
+        window.lastCloudError = e;
         return false;
     }
 }
