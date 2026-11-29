@@ -3,6 +3,12 @@
 La versión actual se ve en el pie de la web y abajo del menú lateral del panel.
 Se define en `js/data.js` (`APP_VERSION`) y en el `?v=` de los scripts y estilos de cada HTML.
 
+## 2.3 · 29/11/2026
+- La web usa ahora el proyecto de Supabase «Nataliogc's Project» (el anterior ya no respondía).
+- Tablas nuevas: `menus_config` (datos) y `menus_editors` (correos autorizados a guardar).
+- El panel pide iniciar sesión. Solo los correos de `menus_editors` pueden guardar en la nube; la web pública solo lee.
+- La versión se ve junto al nombre del panel.
+
 ## 2.2 · 29/11/2026
 - Los navegadores cargan siempre los archivos de la versión actual (antes podían mezclar la página nueva con código antiguo guardado en caché).
 

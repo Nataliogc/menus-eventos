@@ -3,19 +3,22 @@
  */
 
 // APP VERSION — súbela en cada cambio, cambia también ?v= en los <script>/<link> de los HTML y apunta qué cambió en CHANGELOG.md
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 const APP_VERSION_DATE = '29/11/2026';
 
 function renderAppVersion() {
     document.querySelectorAll('[data-app-version]').forEach(el => {
         el.textContent = `Versión ${APP_VERSION} · ${APP_VERSION_DATE}`;
     });
+    document.querySelectorAll('[data-app-version-short]').forEach(el => { el.textContent = `v${APP_VERSION}`; });
 }
 document.addEventListener('DOMContentLoaded', renderAppVersion);
 
 // SUPABASE CONFIGURATION
-const SUPABASE_URL = 'https://oqbtaapqfrllfyhrecvt.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_jR4XdQHgyXiZjBaX0NKENw_dlZ_TtyE';
+// Proyecto «Nataliogc's Project». Tablas: menus_config (datos) y menus_editors (quién puede guardar).
+// La clave publicable solo permite leer; para guardar hay que iniciar sesión con un correo autorizado.
+const SUPABASE_URL = 'https://moxvzltqkngmmbrwckqf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_SyilgFxShzFpGSYrbYohIA_CbrBm7n1';
 const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
 const CATALOG_ITEMS_DEFAULT = [
@@ -408,7 +411,7 @@ function hotelWebUrl(web) {
 async function loadCloudData() {
     if (!supabaseClient) return;
     try {
-        const { data, error } = await supabaseClient.from('menus_config').select('data').eq('id', 1).single();
+        const { data, error } = await supabaseClient.from('menus_config').select('data').eq('id', 1).maybeSingle();
         if (error) throw error;
         if (data && data.data && Object.keys(data.data).length > 0) {
             const cloud = data.data;
@@ -418,6 +421,7 @@ async function loadCloudData() {
             console.log("Cloud data synced successfully");
             return true;
         }
+        return 'empty'; // connected, but nothing saved yet
     } catch (e) {
         console.warn("Cloud sync failed, using local data", e);
     }
@@ -429,7 +433,9 @@ async function saveCloudData(menus, catalog, hotels) {
     if (!supabaseClient) return false;
     const payload = { menus, catalog, hotels };
     try {
-        const { error } = await supabaseClient.from('menus_config').upsert({ id: 1, data: payload, updated_at: new Date() });
+        const { data: sess } = await supabaseClient.auth.getSession();
+        const email = sess?.session?.user?.email || null;
+        const { error } = await supabaseClient.from('menus_config').upsert({ id: 1, data: payload, updated_at: new Date().toISOString(), updated_by: email });
         if (error) throw error;
         console.log("Data saved to cloud successfully");
         return true;
@@ -438,4 +444,30 @@ async function saveCloudData(menus, catalog, hotels) {
         window.lastCloudError = e;
         return false;
     }
+}
+
+// --- AUTH (panel de administración) ---
+async function getCurrentUser() {
+    if (!supabaseClient) return null;
+    const { data } = await supabaseClient.auth.getSession();
+    return data?.session?.user || null;
+}
+
+async function signInEditor(email, password) {
+    if (!supabaseClient) throw new Error('Sin conexión con la nube.');
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    return data.user;
+}
+
+async function signOutEditor() {
+    if (supabaseClient) await supabaseClient.auth.signOut();
+}
+
+/** True if the signed-in user is in menus_editors (allowed to save). */
+async function isAuthorizedEditor() {
+    const user = await getCurrentUser();
+    if (!user) return false;
+    const { data, error } = await supabaseClient.from('menus_editors').select('email').maybeSingle();
+    return !error && !!data;
 }

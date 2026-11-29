@@ -54,9 +54,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     renderCurrentTab();
     updateDirtyBadge();
+    await ensureLogin();
 
-    if (cloudLoaded) {
+    if (cloudLoaded === true) {
         console.log("Datos cargados desde la nube");
+    } else if (cloudLoaded === 'empty') {
+        hasUnsyncedChanges = true;
+        updateDirtyBadge();
+        document.getElementById('syncStateTitle').textContent = 'Nube vacía';
+        document.getElementById('syncStateText').textContent = 'Aún no hay menús en la nube. Pulsa «Guardar en la nube» para subir los de este navegador.';
     } else {
         showToast('Sin conexión con la nube: trabajando con los datos guardados en este navegador', '#9C7424');
         document.getElementById('syncStateTitle').textContent = 'Sin conexión';
@@ -64,6 +70,75 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('syncState').classList.add('dirty');
     }
 });
+
+// --- LOGIN ---
+let currentEditor = null;
+
+async function ensureLogin() {
+    const overlay = document.getElementById('loginOverlay');
+    if (!supabaseClient) {
+        showLoginError('No se pudo conectar con la nube. Revisa internet y recarga la página.');
+        overlay.classList.add('active');
+        return;
+    }
+    const user = await getCurrentUser();
+    if (user && await isAuthorizedEditor()) {
+        setEditor(user);
+    } else {
+        if (user) await signOutEditor();
+        overlay.classList.add('active');
+        setTimeout(() => document.getElementById('loginEmail')?.focus(), 50);
+    }
+}
+
+function setEditor(user) {
+    currentEditor = user;
+    document.getElementById('loginOverlay').classList.remove('active');
+    const who = document.getElementById('editorEmail');
+    if (who) who.textContent = user.email;
+    document.getElementById('editorBox')?.removeAttribute('hidden');
+}
+
+function showLoginError(msg) {
+    const el = document.getElementById('loginError');
+    el.textContent = msg;
+    el.hidden = !msg;
+}
+
+async function handleLogin(e) {
+    e.preventDefault();
+    const btn = document.getElementById('loginBtn');
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+    showLoginError('');
+    btn.disabled = true; btn.textContent = 'Entrando…';
+    try {
+        const user = await signInEditor(email, password);
+        if (!(await isAuthorizedEditor())) {
+            await signOutEditor();
+            showLoginError('Este correo no tiene permiso para editar los menús.');
+            return;
+        }
+        document.getElementById('loginPassword').value = '';
+        setEditor(user);
+    } catch (err) {
+        const m = String(err?.message || err);
+        if (/invalid login credentials/i.test(m)) showLoginError('Correo o contraseña incorrectos.');
+        else if (/email not confirmed/i.test(m)) showLoginError('El correo aún no está confirmado en Supabase.');
+        else if (/fetch|network/i.test(m)) showLoginError('No hay conexión con la nube. Revisa internet.');
+        else showLoginError('No se pudo iniciar sesión: ' + m);
+    } finally {
+        btn.disabled = false; btn.textContent = 'Entrar';
+    }
+}
+
+async function logout() {
+    if (hasUnsyncedChanges && !confirm('Tienes cambios sin subir a la nube. ¿Cerrar sesión igualmente? Seguirán guardados en este navegador.')) return;
+    await signOutEditor();
+    currentEditor = null;
+    document.getElementById('editorBox')?.setAttribute('hidden', '');
+    document.getElementById('loginOverlay').classList.add('active');
+}
 
 // --- Unsaved changes tracking ---
 let hasUnsyncedChanges = false;
@@ -991,7 +1066,7 @@ function describeCloudError(err) {
     const code = err.code || '';
     let text = 'La nube rechazó el guardado.';
     if (code === '42501' || /row-level security|permission denied/i.test(msg)) {
-        text = 'La base de datos no permite guardar desde la web: falta el permiso de escritura (política RLS) en la tabla <b>menus_config</b> de Supabase.';
+        text = 'Tu sesión no tiene permiso para guardar. Cierra sesión y vuelve a entrar con un correo autorizado.';
     } else if (code === '42P01' || /does not exist/i.test(msg)) {
         text = 'No existe la tabla <b>menus_config</b> en Supabase.';
     } else if (/Failed to fetch|NetworkError|network/i.test(msg)) {
