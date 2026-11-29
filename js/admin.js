@@ -49,11 +49,50 @@ document.addEventListener('DOMContentLoaded', async () => {
     localCatalog = JSON.parse(JSON.stringify(CATALOG_ITEMS));
     localHotels = JSON.parse(JSON.stringify(HOTELS));
 
+    document.getElementById('catalogSearch')?.addEventListener('input', renderCatalog);
+    document.getElementById('catalogCategoryFilter')?.addEventListener('change', renderCatalog);
+
     renderCurrentTab();
-    
+    updateDirtyBadge();
+
     if (cloudLoaded) {
         console.log("Datos cargados desde la nube");
+    } else {
+        showToast('No se pudo conectar con la nube: trabajando con datos locales', '#f59e0b');
     }
+});
+
+// --- Unsaved changes tracking ---
+let hasUnsyncedChanges = false;
+
+/** Save to this browser and remember that the cloud is not up to date yet. */
+function persistLocal() {
+    localStorage.setItem('MENUS_DATA', JSON.stringify(localMenus));
+    localStorage.setItem('CATALOG_ITEMS', JSON.stringify(localCatalog));
+    localStorage.setItem('HOTELS', JSON.stringify(localHotels));
+    // Keep the shared globals in sync so helpers (allergens, supplements) use fresh data
+    MENUS_DATA = window.MENUS_DATA = localMenus;
+    CATALOG_ITEMS = window.CATALOG_ITEMS = localCatalog;
+    HOTELS = window.HOTELS = localHotels;
+    hasUnsyncedChanges = true;
+    updateDirtyBadge();
+}
+
+function updateDirtyBadge() {
+    let badge = document.getElementById('dirtyBadge');
+    if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'dirtyBadge';
+        badge.style.cssText = 'position:fixed; top:1rem; right:1.5rem; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:6px 14px; border-radius:99px; font-size:0.8rem; font-weight:600; z-index:900; cursor:pointer; display:none;';
+        badge.textContent = '● Cambios sin subir a la nube — pulsa para guardar';
+        badge.onclick = exportConfig;
+        document.body.appendChild(badge);
+    }
+    badge.style.display = hasUnsyncedChanges ? 'block' : 'none';
+}
+
+window.addEventListener('beforeunload', e => {
+    if (hasUnsyncedChanges) { e.preventDefault(); e.returnValue = ''; }
 });
 
 function resetToDefaults() {
@@ -92,10 +131,6 @@ function switchTab(tab) {
     document.getElementById('tabTitle').textContent = titles[tab];
     document.getElementById('tabDesc').textContent = descs[tab];
     
-    // Init listeners for catalog filters
-    document.getElementById('catalogSearch')?.addEventListener('input', renderCatalog);
-    document.getElementById('catalogCategoryFilter')?.addEventListener('change', renderCatalog);
-
     renderCurrentTab();
 }
 
@@ -117,15 +152,16 @@ function renderMenus() {
         card.className = 'admin-card';
         card.innerHTML = `
             <h3>
-                ${menu.name}
+                ${escapeHtml(menu.name)}
                 ${menu.hidden ? '<span style="background:#fee2e2; color:#ef4444; font-size:0.6rem; padding:2px 6px; border-radius:4px; font-weight:700; text-transform:uppercase; margin-left:8px;">Oculto</span>' : ''}
                 <div class="actions">
-                    <button class="btn-icon" onclick="editMenu(${idx})">✏️</button>
-                    <button class="btn-icon btn-danger" onclick="deleteMenu(${idx})">🗑️</button>
+                    <button class="btn-icon" title="Editar" onclick="editMenu(${idx})">✏️</button>
+                    <button class="btn-icon" title="Duplicar" onclick="duplicateMenu(${idx})">📄</button>
+                    <button class="btn-icon btn-danger" title="Eliminar" onclick="deleteMenu(${idx})">🗑️</button>
                 </div>
             </h3>
-            <p style="font-weight:600; color:var(--accent);">${menu.price.toFixed(2)}€</p>
-            <p style="font-size:0.9rem; color:#64748b; height:40px; overflow:hidden;">${menu.desc}</p>
+            <p style="font-weight:600; color:var(--accent);">${(Number(menu.price) || 0).toFixed(2)}€</p>
+            <p style="font-size:0.9rem; color:#64748b; height:40px; overflow:hidden;">${escapeHtml(menu.desc)}</p>
             <div style="margin-top:1rem; font-size:0.8rem; color:#94a3b8;">
                 ${menu.sections.length} secciones configuradas
             </div>
@@ -150,7 +186,7 @@ function renderCatalog() {
         const cat = item.category || 'Sin categoría';
         
         // Apply filters
-        const matchesSearch = item.t.toLowerCase().includes(searchTerm) || (item.desc || "").toLowerCase().includes(searchTerm);
+        const matchesSearch = [item.t, item.desc, item.ing].some(v => (v || '').toLowerCase().includes(searchTerm));
         const matchesCategory = (categoryFilter === 'all' || cat === categoryFilter);
 
         if (matchesSearch && matchesCategory) {
@@ -173,11 +209,12 @@ function renderCatalog() {
                 const row = document.createElement('tr');
                 row.innerHTML = `
                     <td>
-                        <strong>${item.t}</strong><br>
-                        <small style="color:#64748b">${item.desc || ''}</small>
+                        <strong>${escapeHtml(item.t)}</strong><br>
+                        <small style="color:#64748b">${escapeHtml(item.desc || '')}</small>
+                        ${item.ing ? `<br><small style="color:#94a3b8">Ing: ${escapeHtml(item.ing)}</small>` : ''}
                     </td>
-                    <td>${item.sup ? `<span class="badge-sup">+${item.sup.toFixed(2)}€</span>` : '-'}</td>
-                    <td><small>${item.al || '-'}</small></td>
+                    <td>${Number(item.sup) ? `<span class="badge-sup">+${Number(item.sup).toFixed(2)}€</span>` : '-'}</td>
+                    <td><small>${parseAllergenIds(item.al).map(id => `${id} ${ALLERGEN_NAMES[id]}`).join(', ') || '<span style="color:#cbd5e1">Sin alérgenos</span>'}</small></td>
                     <td>
                         <div class="actions">
                             <button class="btn-icon" onclick="editCatalogItem(${item.originalIdx})">✏️</button>
@@ -201,13 +238,13 @@ function renderHotels() {
         card.className = 'admin-card';
         card.innerHTML = `
             <div style="display:flex; align-items:center; gap:20px;">
-                <img src="${hotel.logoPath || 'img/placeholder-logo.png'}" style="width:80px; height:60px; object-fit:contain; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:4px;">
+                <img src="${escapeHtml(hotel.logoPath || '')}" onerror="this.style.visibility='hidden'" style="width:80px; height:60px; object-fit:contain; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:4px;">
                 <div style="flex:1">
-                    <h3 style="margin:0 0 5px 0">${hotel.name}</h3>
+                    <h3 style="margin:0 0 5px 0">${escapeHtml(hotel.name)}</h3>
                     <div style="font-size:0.85rem; color:#64748b; line-height:1.4">
-                        ${hotel.address}<br>
-                        ${hotel.tel}<br>
-                        <a href="${hotel.web}" target="_blank" style="color:#f59e0b">${hotel.web}</a>
+                        ${escapeHtml(hotel.address)}<br>
+                        ${escapeHtml(hotel.tel)}<br>
+                        <a href="${escapeHtml(hotelWebUrl(hotel.web))}" target="_blank" rel="noopener" style="color:#f59e0b">${escapeHtml(hotel.web)}</a>
                     </div>
                 </div>
                 <div class="actions">
@@ -238,7 +275,7 @@ function editMenu(idx) {
     
     let sectionsHtml = '<div class="admin-label">Estructura del Menú (Secciones y Platos)</div>';
     menu.sections.forEach((sec, sIdx) => {
-        const useCatalog = (sec.items && sec.items.length > 20) || sec.useCatalog === true; 
+        const useCatalog = sectionUsesCatalog(sec);
         let dishesHtml = '';
         
         if (useCatalog) {
@@ -248,7 +285,7 @@ function editMenu(idx) {
                 </p>
                 <div style="margin-top:10px;">
                     <label style="font-size:0.75rem; color:#f59e0b; cursor:pointer; display:flex; align-items:center; gap:5px;">
-                        <input type="checkbox" name="sec_toggle_catalog_${sIdx}" onchange="this.form.onsubmit(new Event('submit'))"> 
+                        <input type="checkbox" name="sec_toggle_catalog_${sIdx}" onchange="reopenAfterSave = true; this.form.requestSubmit()"> 
                         Cambiar a Selección Manual
                     </label>
                 </div>
@@ -269,13 +306,13 @@ function editMenu(idx) {
             });
             dishesHtml += `
                 <div style="margin-top:15px;">
-                    <button type="button" class="btn-secondary" style="font-size:0.8rem; padding:6px 12px; border-color:#cbd5e1; display:flex; align-items:center; gap:5px;" onclick="addDishField(${sIdx}, '${sec.title.replace(/'/g, "\\'")}')">
+                    <button type="button" class="btn-secondary" style="font-size:0.8rem; padding:6px 12px; border-color:#cbd5e1; display:flex; align-items:center; gap:5px;" onclick="addDishField(${sIdx})">
                         <span style="font-size:1.2rem; font-weight:bold; color:#f59e0b;">+</span> Añadir otro plato a esta sección
                     </button>
                 </div>
                 <div style="margin-top:15px; padding-top:10px; border-top:1px dashed #e2e8f0;">
                     <label style="font-size:0.75rem; color:#64748b; cursor:pointer; display:flex; align-items:center; gap:5px;">
-                        <input type="checkbox" name="sec_use_catalog_${sIdx}"> Usar todo el catálogo (Desactiva selección manual)
+                        <input type="checkbox" name="sec_use_catalog_${sIdx}" onchange="reopenAfterSave = true; this.form.requestSubmit()"> Usar todo el catálogo (Desactiva selección manual)
                     </label>
                 </div>
             </div>`;
@@ -283,15 +320,21 @@ function editMenu(idx) {
 
         sectionsHtml += `
             <div class="section-item" style="border-left: 4px solid #f59e0b; background: #fff; padding: 1.5rem; margin-bottom: 1.5rem; border-radius:8px; border:1px solid #e2e8f0;">
+                <div style="display:flex; justify-content:flex-end; gap:6px; margin-bottom:8px;">
+                    <button type="button" class="btn-icon" title="Subir" ${sIdx === 0 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, -1)">▲</button>
+                    <button type="button" class="btn-icon" title="Bajar" ${sIdx === menu.sections.length - 1 ? 'disabled style="opacity:.3"' : ''} onclick="moveSection(${idx}, ${sIdx}, 1)">▼</button>
+                    <button type="button" class="btn-icon btn-danger" title="Eliminar sección" onclick="removeSection(${idx}, ${sIdx})">🗑️</button>
+                </div>
                 <div class="admin-form-group">
                     <label class="admin-label">Título de la Sección</label>
-                    <input type="text" class="admin-input" name="sec_title_${sIdx}" value="${sec.title}" placeholder="Ej. Entrantes al centro">
+                    <input type="text" class="admin-input" name="sec_title_${sIdx}" value="${escapeHtml(sec.title)}" placeholder="Ej. Entrantes al centro">
                 </div>
                 <div style="display:flex; gap:10px; margin-bottom:15px;">
                     <div style="flex:1">
                         <label class="admin-label" style="font-size:0.7rem">Tipo de Sección</label>
                         <select class="admin-select" name="sec_type_${sIdx}" style="font-size:0.85rem">
                             <option value="fixed" ${sec.type === 'fixed' ? 'selected' : ''}>Fijos (Todos)</option>
+                            <option value="choose_one" ${sec.type === 'choose_one' ? 'selected' : ''}>Elegir uno</option>
                             <option value="choose_many" ${sec.type === 'choose_many' ? 'selected' : ''}>Elegir varios (Con límite)</option>
                             <option value="choose_split" ${sec.type === 'choose_split' ? 'selected' : ''}>Reparto (Pax)</option>
                         </select>
@@ -316,7 +359,7 @@ function editMenu(idx) {
         <div style="display:grid; grid-template-columns: 2fr 1fr 1fr; gap:15px;">
             <div class="admin-form-group">
                 <label class="admin-label">Nombre del Menú</label>
-                <input type="text" class="admin-input" name="name" value="${menu.name}" required>
+                <input type="text" class="admin-input" name="name" value="${escapeHtml(menu.name)}" required>
             </div>
             <div class="admin-form-group">
                 <label class="admin-label">Precio (€)</label>
@@ -333,14 +376,16 @@ function editMenu(idx) {
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Descripción Publicitaria</label>
-            <textarea class="admin-textarea" name="desc" rows="2">${menu.desc}</textarea>
+            <textarea class="admin-textarea" name="desc" rows="2">${escapeHtml(menu.desc)}</textarea>
         </div>
         ${sectionsHtml}
+        <button type="button" class="btn-secondary" style="width:100%; border-style:dashed;" onclick="addSection(${idx})">+ Añadir sección</button>
     `;
     openModal(`Editar ${menu.name}`);
 }
 
-function addDishField(sIdx, sectionTitle = '') {
+function addDishField(sIdx) {
+    const sectionTitle = document.querySelector(`[name="sec_title_${sIdx}"]`)?.value || '';
     const container = document.getElementById(`dishes_container_${sIdx}`);
     const div = document.createElement('div');
     div.style.cssText = "display:flex; gap:8px; margin-bottom:5px;";
@@ -357,13 +402,7 @@ function getCatalogOptionsHtml(selectedTitle, sectionTitle = '') {
     let options = '<option value="">-- Seleccionar Plato --</option>';
     
     // Determine preferred category based on section title
-    let preferredCategory = '';
-    const st = sectionTitle.toLowerCase();
-    if (st.includes('postre')) preferredCategory = 'Postre';
-    else if (st.includes('entrante') || st.includes('centro') || st.includes('cóctel')) preferredCategory = 'Entrante';
-    else if (st.includes('primero') || st.includes('1º')) preferredCategory = 'Primer Plato';
-    else if (st.includes('segundo') || st.includes('2º')) preferredCategory = 'Segundo Plato';
-    else if (st.includes('tercero') || st.includes('3º')) preferredCategory = 'Tercer Plato';
+    const preferredCategory = inferCategory(sectionTitle);
 
     // Filter catalog
     let filteredCatalog = [...localCatalog]; // Copy to avoid mutation issues
@@ -392,7 +431,7 @@ function getCatalogOptionsHtml(selectedTitle, sectionTitle = '') {
             options += `<optgroup label="${cat.toUpperCase()}">`;
             grouped[cat].forEach(item => {
                 const isSelected = (item.t === selectedTitle) ? 'selected' : '';
-                options += `<option value="${item.t}" ${isSelected}>${item.t}</option>`;
+                options += `<option value="${escapeHtml(item.t)}" ${isSelected}>${escapeHtml(item.t)}</option>`;
             });
             options += `</optgroup>`;
         }
@@ -405,7 +444,7 @@ function getCatalogOptionsHtml(selectedTitle, sectionTitle = '') {
             options += `<optgroup label="RESTO DEL CATÁLOGO (Otros)">`;
             others.forEach(item => {
                 const isSelected = (item.t === selectedTitle) ? 'selected' : '';
-                options += `<option value="${item.t}" ${isSelected}>${item.t}</option>`;
+                options += `<option value="${escapeHtml(item.t)}" ${isSelected}>${escapeHtml(item.t)}</option>`;
             });
             options += `</optgroup>`;
         }
@@ -413,7 +452,7 @@ function getCatalogOptionsHtml(selectedTitle, sectionTitle = '') {
     
     // If the selectedTitle is not empty and not found in catalog, add it as custom
     if (selectedTitle && !localCatalog.find(i => i.t === selectedTitle)) {
-        options += `<optgroup label="PERSONALIZADO"><option value="${selectedTitle}" selected>${selectedTitle}</option></optgroup>`;
+        options += `<optgroup label="PERSONALIZADO"><option value="${escapeHtml(selectedTitle)}" selected>${escapeHtml(selectedTitle)}</option></optgroup>`;
     }
     
     return options;
@@ -422,8 +461,9 @@ function getCatalogOptionsHtml(selectedTitle, sectionTitle = '') {
 function editCatalogItem(idx) {
     const item = localCatalog[idx];
     const currentAllergens = item.al || "";
+    const currentIds = parseAllergenIds(currentAllergens);
     const allergensHtml = ALLERGENS_LIST.map(a => {
-        const isChecked = currentAllergens.includes(a.id.toString()) ? 'checked' : '';
+        const isChecked = currentIds.includes(a.id) ? 'checked' : '';
         return `
             <label style="display:flex; align-items:center; gap:8px; font-size:0.8rem; background:#f1f5f9; padding:5px 10px; border-radius:6px; cursor:pointer;">
                 <input type="checkbox" name="allergens" value="${a.id}" ${isChecked}> ${a.id}. ${a.name}
@@ -442,15 +482,19 @@ function editCatalogItem(idx) {
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Título del Plato</label>
-            <input type="text" class="admin-input" name="t" value="${item.t}" required>
+            <input type="text" class="admin-input" name="t" value="${escapeHtml(item.t)}" required>
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Suplemento (€)</label>
-            <input type="number" step="0.01" class="admin-input" name="sup" value="${item.sup || 0}">
+            <input type="number" step="0.01" min="0" class="admin-input" name="sup" value="${item.sup || 0}">
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Descripción corta</label>
-            <input type="text" class="admin-input" name="desc" value="${item.desc || ''}">
+            <input type="text" class="admin-input" name="desc" value="${escapeHtml(item.desc || '')}">
+        </div>
+        <div class="admin-form-group">
+            <label class="admin-label">Ingredientes</label>
+            <input type="text" class="admin-input" name="ing" value="${escapeHtml(item.ing || '')}" placeholder="Ej. leche, jamón, harina, huevo">
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Alérgenos (Selecciona los que correspondan)</label>
@@ -468,19 +512,19 @@ function editHotel(key) {
     document.getElementById('formFields').innerHTML = `
         <div class="admin-form-group">
             <label class="admin-label">Nombre Comercial</label>
-            <input type="text" class="admin-input" name="name" value="${hotel.name}" required>
+            <input type="text" class="admin-input" name="name" value="${escapeHtml(hotel.name)}" required>
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Dirección</label>
-            <input type="text" class="admin-input" name="address" value="${hotel.address}" required>
+            <input type="text" class="admin-input" name="address" value="${escapeHtml(hotel.address)}" required>
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Teléfono</label>
-            <input type="text" class="admin-input" name="tel" value="${hotel.tel}" required>
+            <input type="text" class="admin-input" name="tel" value="${escapeHtml(hotel.tel)}" required>
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Web</label>
-            <input type="text" class="admin-input" name="web" value="${hotel.web}" required>
+            <input type="text" class="admin-input" name="web" value="${escapeHtml(hotel.web)}" required>
         </div>
         <div class="admin-form-group">
             <label class="admin-label">Logo del Hotel</label>
@@ -510,94 +554,166 @@ function editHotel(key) {
     openModal(`Editar ${hotel.name}`);
 }
 
+let reopenAfterSave = false;
+
+/** Read the menu editor form into localMenus[idx]. */
+function applyMenuForm(form, idx) {
+    const formData = new FormData(form);
+    const menu = localMenus[idx];
+    menu.name = formData.get('name');
+    menu.price = parseFloat(formData.get('price')) || 0;
+    menu.desc = formData.get('desc');
+    menu.hidden = formData.get('menu_hidden') === 'on';
+    const newId = parseInt(formData.get('id'), 10);
+    if (newId && !localMenus.some((m, i) => i !== idx && m.id === newId)) menu.id = newId;
+
+    menu.sections.forEach((sec, sIdx) => {
+        if (formData.get(`sec_title_${sIdx}`) === null) return; // section not in the form
+        sec.title = formData.get(`sec_title_${sIdx}`);
+        sec.type = formData.get(`sec_type_${sIdx}`);
+        sec.hidden = formData.get(`sec_hidden_${sIdx}`) === 'on';
+        const limit = formData.get(`sec_limit_${sIdx}`);
+        if (limit !== "" && limit !== null) sec.limit = parseInt(limit, 10);
+        else delete sec.limit;
+
+        const wantsCatalog = formData.get(`sec_use_catalog_${sIdx}`) === 'on';
+        const wantsManual = formData.get(`sec_toggle_catalog_${sIdx}`) === 'on';
+
+        if (wantsCatalog) {
+            sec.useCatalog = true;
+            sec.items = [];
+        } else if (wantsManual) {
+            sec.useCatalog = false;
+            sec.items = [];
+        } else if (!sectionUsesCatalog(sec)) {
+            const newDishes = [];
+            form.querySelectorAll(`[name^="sec_${sIdx}_dish_"], [name="sec_${sIdx}_newdish"]`).forEach(input => {
+                const v = input.value.trim();
+                if (v && !newDishes.includes(v)) newDishes.push(v);
+            });
+            sec.items = newDishes;
+        }
+    });
+}
+
+function currentMenuIdx() {
+    return parseInt(document.getElementById('editId').value, 10);
+}
+
+function addSection(idx) {
+    applyMenuForm(document.getElementById('adminForm'), idx);
+    localMenus[idx].sections.push({ title: 'Nueva sección', type: 'fixed', items: [] });
+    persistLocal();
+    editMenu(idx);
+}
+
+function removeSection(idx, sIdx) {
+    if (!confirm('¿Eliminar esta sección del menú?')) return;
+    applyMenuForm(document.getElementById('adminForm'), idx);
+    localMenus[idx].sections.splice(sIdx, 1);
+    persistLocal();
+    editMenu(idx);
+}
+
+function moveSection(idx, sIdx, dir) {
+    applyMenuForm(document.getElementById('adminForm'), idx);
+    const secs = localMenus[idx].sections;
+    const to = sIdx + dir;
+    if (to < 0 || to >= secs.length) return;
+    [secs[sIdx], secs[to]] = [secs[to], secs[sIdx]];
+    persistLocal();
+    editMenu(idx);
+}
+
+function nextMenuId() {
+    return Math.max(0, ...localMenus.map(m => Number(m.id) || 0)) + 1;
+}
+
+function duplicateMenu(idx) {
+    const copy = JSON.parse(JSON.stringify(localMenus[idx]));
+    copy.id = nextMenuId();
+    copy.name = `${copy.name} (copia)`;
+    copy.hidden = true;
+    localMenus.splice(idx + 1, 0, copy);
+    persistLocal();
+    renderMenus();
+    showToast('Menú duplicado (oculto hasta que lo actives)');
+}
+
+/** When a dish is renamed in the catalog, update every menu that uses it. */
+function renameDishInMenus(oldTitle, newTitle) {
+    if (!oldTitle || oldTitle === newTitle) return 0;
+    let count = 0;
+    localMenus.forEach(menu => menu.sections.forEach(sec => {
+        sec.items = (sec.items || []).map(item => {
+            if (dishTitle(item) !== oldTitle) return item;
+            count++;
+            return typeof item === 'object' ? { ...item, t: newTitle } : newTitle;
+        });
+    }));
+    return count;
+}
+
 function handleFormSubmit(e) {
     e.preventDefault();
-    const formData = new FormData(e.target);
+    const form = e.target;
+    const formData = new FormData(form);
     const id = document.getElementById('editId').value;
-    
+    let message = 'Cambios guardados en este navegador';
+
     if (currentTab === 'menus') {
         if (id === "new") {
-            const newMenu = {
-                id: localMenus.length + 1,
+            localMenus.push({
+                id: nextMenuId(),
                 name: formData.get('name'),
-                price: parseFloat(formData.get('price')),
+                price: parseFloat(formData.get('price')) || 0,
                 desc: formData.get('desc'),
-                hidden: formData.get('menu_hidden') === 'on',
+                hidden: false,
                 sections: [
                     { title: "Entrantes al centro", type: "fixed", items: [] },
                     { title: "Primer Plato", type: "fixed", items: [] },
                     { title: "Segundo Plato", type: "fixed", items: [] },
                     { title: "Postre", type: "fixed", items: [] }
                 ]
-            };
-            localMenus.push(newMenu);
-        } else {
-            const idx = parseInt(id);
-            const menu = localMenus[idx];
-            menu.name = formData.get('name');
-            menu.price = parseFloat(formData.get('price'));
-            menu.desc = formData.get('desc');
-            menu.hidden = formData.get('menu_hidden') === 'on';
-            menu.id = parseInt(formData.get('id'));
-            
-            // Update sections
-            menu.sections.forEach((sec, sIdx) => {
-                sec.title = formData.get(`sec_title_${sIdx}`);
-                sec.type = formData.get(`sec_type_${sIdx}`);
-                sec.hidden = formData.get(`sec_hidden_${sIdx}`) === 'on';
-                const limit = formData.get(`sec_limit_${sIdx}`);
-                if (limit !== "") sec.limit = parseInt(limit);
-                else delete sec.limit;
-                
-                // Toggle catalog logic
-                const wantsCatalog = formData.get(`sec_use_catalog_${sIdx}`) === 'on';
-                const wantsManual = formData.get(`sec_toggle_catalog_${sIdx}`) === 'on';
-
-                if (wantsCatalog) {
-                    sec.useCatalog = true;
-                    sec.items = []; // Will be handled by renderer
-                } else if (wantsManual) {
-                    sec.useCatalog = false;
-                    sec.items = []; // Start fresh for manual
-                } else {
-                    // Update dishes (if not using global catalog)
-                    if (sec.useCatalog !== true && (sec.items && sec.items.length <= 20)) {
-                        const newDishes = [];
-                        const inputs = e.target.querySelectorAll(`[name^="sec_${sIdx}_dish_"], [name^="sec_${sIdx}_newdish"]`);
-                        inputs.forEach(input => {
-                            if (input.value.trim() !== "") newDishes.push(input.value.trim());
-                        });
-                        sec.items = newDishes;
-                    }
-                }
             });
+        } else {
+            applyMenuForm(form, parseInt(id, 10));
         }
     } else if (currentTab === 'catalog') {
-        const selectedAllergens = Array.from(e.target.querySelectorAll('input[name="allergens"]:checked'))
-            .map(cb => cb.value)
-            .sort((a, b) => parseInt(a) - parseInt(b));
-        
-        const allergenNames = selectedAllergens.map(id => {
-            const a = ALLERGENS_LIST.find(al => al.id == parseInt(id));
-            return `${id} ${a.name}`;
-        }).join('; ');
+        const selectedIds = Array.from(form.querySelectorAll('input[name="allergens"]:checked'))
+            .map(cb => parseInt(cb.value, 10)).sort((a, b) => a - b);
+        const allergenNames = selectedIds.map(aid => `${aid} ${ALLERGEN_NAMES[aid]}`).join('; ');
+        const title = (formData.get('t') || '').trim();
 
+        const duplicate = localCatalog.findIndex((it, i) => it.t === title && String(i) !== id);
+        if (duplicate !== -1) {
+            alert('Ya existe un plato con ese nombre en el catálogo.');
+            return;
+        }
+
+        const previous = id === "new" ? {} : localCatalog[parseInt(id, 10)];
         const newItem = {
-            t: formData.get('t'),
+            ...previous, // keep any field not shown in the form
+            t: title,
             category: formData.get('category'),
             sup: parseFloat(formData.get('sup')) || 0,
             desc: formData.get('desc'),
+            ing: formData.get('ing') || '',
             al: allergenNames
         };
-        
+
         if (id === "new") {
             localCatalog.push(newItem);
         } else {
-            localCatalog[parseInt(id)] = newItem;
+            const renamed = renameDishInMenus(previous.t, title);
+            localCatalog[parseInt(id, 10)] = newItem;
+            if (renamed) message = `Plato actualizado también en ${renamed} sección(es) de menús`;
         }
     } else if (currentTab === 'hotels') {
         if (id === "new") {
-            const hotelKey = formData.get('hotelKey');
+            const hotelKey = (formData.get('hotelKey') || '').trim().toUpperCase().replace(/[^A-Z0-9_\-]/g, '_');
+            if (!hotelKey) return;
+            if (localHotels[hotelKey] && !confirm('Ya existe un hotel con ese identificador. ¿Reemplazarlo?')) return;
             localHotels[hotelKey] = {
                 name: formData.get('name'),
                 address: formData.get('address'),
@@ -606,30 +722,77 @@ function handleFormSubmit(e) {
                 logoPath: formData.get('logoPath')
             };
         } else {
-            localHotels[id].name = formData.get('name');
-            localHotels[id].address = formData.get('address');
-            localHotels[id].tel = formData.get('tel');
-            localHotels[id].web = formData.get('web');
-            localHotels[id].logoPath = formData.get('logoPath');
+            Object.assign(localHotels[id], {
+                name: formData.get('name'),
+                address: formData.get('address'),
+                tel: formData.get('tel'),
+                web: formData.get('web'),
+                logoPath: formData.get('logoPath')
+            });
         }
     }
-    
+
+    persistLocal();
     renderCurrentTab();
+
+    if (reopenAfterSave && currentTab === 'menus' && id !== 'new') {
+        reopenAfterSave = false;
+        editMenu(parseInt(id, 10));
+        return;
+    }
+    reopenAfterSave = false;
     closeModal();
-    
-    // Save to localStorage (Source of Truth for the browser session)
-    localStorage.setItem('MENUS_DATA', JSON.stringify(localMenus));
-    localStorage.setItem('CATALOG_ITEMS', JSON.stringify(localCatalog));
-    localStorage.setItem('HOTELS', JSON.stringify(localHotels));
-    
-    showToast('Cambios guardados y vinculados');
+    showToast(message);
 }
 
-function showToast(msg) {
+// --- BACKUP (download / restore a JSON copy of everything) ---
+function downloadBackup() {
+    const payload = { version: 1, exportedAt: new Date().toISOString(), menus: localMenus, catalog: localCatalog, hotels: localHotels };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `menus-eventos-copia-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function importBackup() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'application/json,.json';
+    input.onchange = () => {
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+            try {
+                const data = JSON.parse(reader.result);
+                if (!Array.isArray(data.menus) || !Array.isArray(data.catalog) || typeof data.hotels !== 'object') {
+                    throw new Error('Formato no válido');
+                }
+                if (!confirm(`Se cargarán ${data.menus.length} menús, ${data.catalog.length} platos y ${Object.keys(data.hotels).length} hoteles, reemplazando los actuales. ¿Continuar?`)) return;
+                localMenus = normalizeMenus(data.menus);
+                localCatalog = data.catalog;
+                localHotels = data.hotels;
+                persistLocal();
+                renderCurrentTab();
+                showToast('Copia restaurada. Pulsa "Guardar Permanente" para subirla a la nube.');
+            } catch (err) {
+                alert('No se pudo leer el archivo: ' + err.message);
+            }
+        };
+        reader.readAsText(file);
+    };
+    input.click();
+}
+
+function showToast(msg, color = '#10b981') {
     const toast = document.createElement('div');
     toast.style.cssText = `
         position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
-        background: #10b981; color: white; padding: 0.75rem 1.5rem;
+        background: ${color}; color: white; padding: 0.75rem 1.5rem;
         border-radius: 99px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
         z-index: 2000; font-weight: 500; animation: slideUp 0.3s ease-out;
     `;
@@ -673,6 +836,10 @@ function openCreateModal() {
                 <input type="text" class="admin-input" name="desc" placeholder="Breve descripción para el cliente">
             </div>
             <div class="admin-form-group">
+                <label class="admin-label">Ingredientes</label>
+                <input type="text" class="admin-input" name="ing" placeholder="Ej. leche, jamón, harina, huevo">
+            </div>
+            <div class="admin-form-group">
                 <label class="admin-label">Alérgenos (Selecciona los que correspondan)</label>
                 <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:8px; background:#fff; border:1px solid #e2e8f0; padding:15px; border-radius:8px;">
                     ${allergensHtml}
@@ -703,7 +870,7 @@ function openCreateModal() {
         document.getElementById('formFields').innerHTML = `
             <div class="admin-form-group">
                 <label class="admin-label">Identificador Único (ID)</label>
-                <input type="text" class="admin-input" name="hotelKey" placeholder="Ej. hotel_central" required>
+                <input type="text" class="admin-input" name="hotelKey" placeholder="Ej. HOTEL_CENTRAL" pattern="[A-Za-z0-9_\-]+" title="Solo letras, números, guiones y guiones bajos" required>
             </div>
             <div class="admin-form-group">
                 <label class="admin-label">Nombre Comercial</label>
@@ -726,7 +893,7 @@ function openCreateModal() {
                 <div style="display:flex; align-items:center; gap:15px;">
                     <img id="logoPreview" src="img/placeholder-logo.png" style="height:60px; width:auto; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px; padding:5px;">
                     <input type="file" id="logoFile" accept="image/*" class="admin-input" style="font-size:0.8rem">
-                    <input type="hidden" name="logo" id="logoBase64" value="">
+                    <input type="hidden" name="logoPath" id="logoBase64" value="">
                 </div>
             </div>
         `;
@@ -753,7 +920,11 @@ function openCreateModal() {
 
 function deleteCatalogItem(idx) {
     if (confirm('¿Estás seguro de eliminar este plato del catálogo?')) {
+        const title = localCatalog[idx].t;
+        const used = localMenus.filter(m => m.sections.some(sec => !sectionUsesCatalog(sec) && (sec.items || []).some(i => dishTitle(i) === title)));
+        if (used.length && !confirm(`Este plato se usa en: ${used.map(m => m.name).join(', ')}. Seguirá apareciendo en esos menús pero sin alérgenos. ¿Eliminar igualmente?`)) return;
         localCatalog.splice(idx, 1);
+        persistLocal();
         renderCatalog();
     }
 }
@@ -761,13 +932,16 @@ function deleteCatalogItem(idx) {
 function deleteMenu(idx) {
     if (confirm('¿Estás seguro de eliminar este menú completo?')) {
         localMenus.splice(idx, 1);
+        persistLocal();
         renderMenus();
     }
 }
 
 function deleteHotel(key) {
     if (confirm(`¿Estás seguro de eliminar el hotel "${localHotels[key].name}"?`)) {
+        if (Object.keys(localHotels).length <= 1) { alert('Debe quedar al menos un hotel.'); return; }
         delete localHotels[key];
+        persistLocal();
         renderHotels();
     }
 }
@@ -776,9 +950,7 @@ function deleteHotel(key) {
 
 async function exportConfig() {
     // Save to localStorage as backup
-    localStorage.setItem('MENUS_DATA', JSON.stringify(localMenus));
-    localStorage.setItem('CATALOG_ITEMS', JSON.stringify(localCatalog));
-    localStorage.setItem('HOTELS', JSON.stringify(localHotels));
+    persistLocal();
 
     // SAVE TO CLOUD (SUPABASE)
     const btn = document.querySelector('[onclick="exportConfig()"]');
@@ -790,6 +962,8 @@ async function exportConfig() {
     if (btn) btn.innerHTML = originalText;
 
     if (success) {
+        hasUnsyncedChanges = false;
+        updateDirtyBadge();
         alert("¡Éxito! Los cambios se han guardado en la NUBE y están activos para todo el mundo.");
     } else {
         alert("Los cambios se han guardado LOCALMENTE en este navegador, pero no se pudieron subir a la nube. Revisa tu conexión.");
@@ -837,7 +1011,7 @@ function renderPresentation() {
         div.innerHTML = `
             <input type="radio" name="presHotel" value="${key}" ${idx === 0 ? 'checked' : ''} style="accent-color: #f59e0b;">
             <img src="${hotel.logoPath || 'img/placeholder-logo.png'}" style="height:30px; width:50px; object-fit:contain;">
-            <span style="font-weight:600; color:#334155;">${hotel.name}</span>
+            <span style="font-weight:600; color:#334155;">${escapeHtml(hotel.name)}</span>
         `;
         hotelContainer.appendChild(div);
     });
@@ -854,8 +1028,8 @@ function renderPresentation() {
         div.innerHTML = `
             <input type="checkbox" class="pres-menu-cb" value="${menu.id}" checked style="accent-color: #f59e0b;">
             <div style="display:flex; flex-direction:column;">
-                <span style="font-weight:600; color:#334155;">${menu.name}</span>
-                <span style="font-size:0.75rem; color:#64748b;">${menu.price.toFixed(2)}€</span>
+                <span style="font-weight:600; color:#334155;">${escapeHtml(menu.name)}</span>
+                <span style="font-size:0.75rem; color:#64748b;">${(Number(menu.price) || 0).toFixed(2)}€</span>
             </div>
         `;
         menuContainer.appendChild(div);
@@ -874,7 +1048,7 @@ function generateFromAdmin() {
     if (!hotelId) { alert("Por favor, selecciona un hotel."); return; }
     if (menuIds.length === 0) { alert("Selecciona al menos un menú."); return; }
 
-    const url = `presentacion.html?hotel=${hotelId}&menus=${menuIds.join(',')}&titulo=${encodeURIComponent(titulo)}&cliente=${cliente}&fecha=${fecha}`;
+    const url = `presentacion.html?hotel=${encodeURIComponent(hotelId)}&menus=${menuIds.join(',')}&titulo=${encodeURIComponent(titulo)}&cliente=${cliente}&fecha=${fecha}`;
     window.open(url, '_blank');
 }
 
@@ -895,7 +1069,7 @@ function createPremiumMenu() {
 
     // 3. Create the menu object
     const newMenu = {
-        id: Math.max(...localMenus.map(m => m.id), 0) + 1,
+        id: nextMenuId(),
         name: "Selección Premium con Suplementos",
         price: 75.00, // Default price for premium
         desc: "Un menú exclusivo que incluye todas nuestras especialidades con suplemento para una experiencia gastronómica superior.",
@@ -910,6 +1084,7 @@ function createPremiumMenu() {
 
     // 4. Add to local state and notify
     localMenus.push(newMenu);
+    persistLocal();
     renderMenus();
     alert("¡Menú Premium Creado! Se ha generado un nuevo menú con todos los platos que tienen suplemento. Recuerda guardarlo permanentemente.");
     

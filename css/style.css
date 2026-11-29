@@ -856,3 +856,21 @@ body {
         display: none !important;
     }
 }
+/* --- PRINT FIXES: full-length budget, no hidden warnings --- */
+@media print {
+    .modal-content.paper-preview {
+        max-height: none !important;
+        overflow: visible !important;
+    }
+    #budgetModal {
+        padding: 0 !important;
+        backdrop-filter: none !important;
+    }
+    .no-print {
+        display: none !important;
+    }
+    @page {
+        size: A4;
+        margin: 15mm;
+    }
+}

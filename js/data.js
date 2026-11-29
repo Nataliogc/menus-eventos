@@ -251,14 +251,147 @@ const HOTELS_DEFAULT = {
 };
 
 // SYNC LOGIC: Load from localStorage if available (Source of Truth)
-window.MENUS_DATA = localStorage.getItem('MENUS_DATA') ? JSON.parse(localStorage.getItem('MENUS_DATA')) : MENUS_DATA_DEFAULT;
-window.CATALOG_ITEMS = localStorage.getItem('CATALOG_ITEMS') ? JSON.parse(localStorage.getItem('CATALOG_ITEMS')) : CATALOG_ITEMS_DEFAULT;
-window.HOTELS = localStorage.getItem('HOTELS') ? JSON.parse(localStorage.getItem('HOTELS')) : HOTELS_DEFAULT;
+function readLocal(key, fallback) {
+    try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return fallback;
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch (e) {
+        console.warn(`Dato local corrupto en ${key}, se usan los valores por defecto`, e);
+        return fallback;
+    }
+}
+
+window.MENUS_DATA = normalizeMenus(readLocal('MENUS_DATA', MENUS_DATA_DEFAULT));
+window.CATALOG_ITEMS = readLocal('CATALOG_ITEMS', CATALOG_ITEMS_DEFAULT);
+window.HOTELS = readLocal('HOTELS', HOTELS_DEFAULT);
 
 // Map to global for easy access by other scripts
 let MENUS_DATA = window.MENUS_DATA;
 let CATALOG_ITEMS = window.CATALOG_ITEMS;
 let HOTELS = window.HOTELS;
+
+/* ============================================================
+   SHARED HELPERS (used by index, admin and presentación)
+   ============================================================ */
+
+const ALLERGEN_NAMES = {
+    1: 'Pescado', 2: 'Frutos secos', 3: 'Lácteos', 4: 'Moluscos', 5: 'Cereales con gluten',
+    6: 'Crustáceos', 7: 'Huevo', 8: 'Cacahuetes', 9: 'Soja', 10: 'Apio',
+    11: 'Mostaza', 12: 'Sésamo', 13: 'Altramuces', 14: 'Sulfitos'
+};
+
+/** Escape text before inserting it into HTML (also safe inside attributes). */
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/** Title of a dish whether it is stored as a string or as a catalog object. */
+function dishTitle(item) {
+    return item && typeof item === 'object' ? item.t : item;
+}
+
+/**
+ * Allergen ids from any stored format: "3 Lácteos; 5 Cereales", "1, 3, 5" or "14".
+ * Only the leading number of each entry counts, so "14" is never read as "1" + "4".
+ */
+function parseAllergenIds(al) {
+    if (!al) return [];
+    const ids = String(al).split(/[;,]/)
+        .map(part => parseInt(part.trim(), 10))
+        .filter(n => n >= 1 && n <= 14);
+    return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+function findCatalogItem(name) {
+    if (!name) return null;
+    return (CATALOG_ITEMS || []).find(i => i.t === name) || null;
+}
+
+/** Allergens of a dish: from the catalog (current data) or from the embedded object. */
+function getDishAllergenIds(item) {
+    const found = findCatalogItem(dishTitle(item));
+    if (found) return parseAllergenIds(found.al);
+    if (item && typeof item === 'object') return parseAllergenIds(item.al);
+    return [];
+}
+
+function allergenSupHtml(item) {
+    const ids = getDishAllergenIds(item);
+    return ids.length ? `<sup>(${ids.join('/')})</sup>` : '';
+}
+
+/** Guess the catalog category a section refers to, from its title. */
+function inferCategory(sectionTitle) {
+    const st = String(sectionTitle || '').toLowerCase();
+    if (st.includes('postre')) return 'Postre';
+    if (st.includes('entrante') || st.includes('centro') || st.includes('cóctel') || st.includes('coctel')) return 'Entrante';
+    if (st.includes('primer') || st.includes('1º')) return 'Primer Plato';
+    if (st.includes('segundo') || st.includes('2º')) return 'Segundo Plato';
+    if (st.includes('tercer') || st.includes('3º')) return 'Tercer Plato';
+    return '';
+}
+
+/** A section shows the whole catalog when flagged, or when it embeds a full copy of it (legacy data). */
+function sectionUsesCatalog(section) {
+    if (!section) return false;
+    if (section.useCatalog === true) return true;
+    if (section.useCatalog === false) return false;
+    const items = section.items || [];
+    return items.length > 20 && typeof items[0] === 'object';
+}
+
+/**
+ * Items a section really offers, always using the current catalog data
+ * (so edits in the catalog — supplements, allergens — reach every menu).
+ */
+function resolveSectionItems(section) {
+    if (!section) return [];
+    if (sectionUsesCatalog(section)) {
+        const cat = inferCategory(section.title);
+        const all = CATALOG_ITEMS || [];
+        const filtered = cat ? all.filter(i => i.category === cat) : all;
+        return filtered.length ? filtered : all;
+    }
+    return (section.items || []).map(item => findCatalogItem(dishTitle(item)) || item);
+}
+
+function dishSupplement(item) {
+    const found = findCatalogItem(dishTitle(item)) || (typeof item === 'object' ? item : null);
+    const sup = found ? parseFloat(found.sup) : 0;
+    return isNaN(sup) ? 0 : sup;
+}
+
+function formatEuro(value) {
+    return (Number(value) || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+}
+
+/** "2026-05-20" -> "20 de mayo de 2026" without timezone shifts. */
+function formatDateEs(isoDate) {
+    if (!isoDate) return '';
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return isoDate;
+    return new Date(y, m - 1, d).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** Make sure prices are numbers and sections are arrays (data may come from older versions). */
+function normalizeMenus(list) {
+    if (!Array.isArray(list)) return list;
+    list.forEach(m => {
+        m.price = parseFloat(m.price) || 0;
+        if (!Array.isArray(m.sections)) m.sections = [];
+        m.sections.forEach(sec => { if (!Array.isArray(sec.items)) sec.items = []; });
+    });
+    return list;
+}
+
+function hotelWebUrl(web) {
+    if (!web) return '#';
+    return /^https?:\/\//i.test(web) ? web : `https://${web}`;
+}
 
 // SUPABASE CLOUD SYNC
 async function loadCloudData() {
@@ -268,7 +401,7 @@ async function loadCloudData() {
         if (error) throw error;
         if (data && data.data && Object.keys(data.data).length > 0) {
             const cloud = data.data;
-            if (cloud.menus) { window.MENUS_DATA = cloud.menus; MENUS_DATA = cloud.menus; localStorage.setItem('MENUS_DATA', JSON.stringify(cloud.menus)); }
+            if (cloud.menus) { normalizeMenus(cloud.menus); window.MENUS_DATA = cloud.menus; MENUS_DATA = cloud.menus; localStorage.setItem('MENUS_DATA', JSON.stringify(cloud.menus)); }
             if (cloud.catalog) { window.CATALOG_ITEMS = cloud.catalog; CATALOG_ITEMS = cloud.catalog; localStorage.setItem('CATALOG_ITEMS', JSON.stringify(cloud.catalog)); }
             if (cloud.hotels) { window.HOTELS = cloud.hotels; HOTELS = cloud.hotels; localStorage.setItem('HOTELS', JSON.stringify(cloud.hotels)); }
             console.log("Cloud data synced successfully");

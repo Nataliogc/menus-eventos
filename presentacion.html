@@ -202,101 +202,102 @@
 
 <script src="js/data.js"></script>
 <script>
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    // Always use the latest data published from the admin panel
+    await loadCloudData();
+
     const urlParams = new URLSearchParams(window.location.search);
     const hotelId   = urlParams.get('hotel') || Object.keys(HOTELS)[0];
-    const hotel     = Object.assign({}, HOTELS[hotelId] || Object.values(HOTELS)[0]);
+    const hotel     = Object.assign({}, HOTELS[hotelId] || Object.values(HOTELS)[0] || {});
     const menuIds   = urlParams.get('menus')
-        ? urlParams.get('menus').split(',').map(s => parseInt(s.trim()))
+        ? urlParams.get('menus').split(',').map(s => parseInt(s.trim(), 10))
         : null;
-    const titulo    = decodeURIComponent(urlParams.get('titulo') || 'EVENTOS');
-    const cliente   = decodeURIComponent(urlParams.get('cliente') || '');
+    const titulo    = (urlParams.get('titulo') || 'EVENTOS').trim() || 'EVENTOS';
+    const cliente   = (urlParams.get('cliente') || '').trim();
     const fechaRaw  = urlParams.get('fecha') || '';
-    
-    let fechaFmt = '';
-    if (fechaRaw) {
-        const d = new Date(fechaRaw);
-        fechaFmt = d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
-    }
+    const fechaFmt  = formatDateEs(fechaRaw);
+    const year      = fechaRaw ? fechaRaw.slice(0, 4) : new Date().getFullYear();
+    const esc       = escapeHtml;
+    const logo      = hotel.logoPath || hotel.logo || '';
 
-    const logo = hotel.logoPath || '';
+    document.title = `${titulo} · ${hotel.name || 'Menús Eventos'}${cliente ? ' · ' + cliente : ''}`;
 
     // Adaptive cover title font size and spacing based on character count
     function titleStyles(text) {
         const l = text.length;
-        let size = '3rem';
-        let spacing = '0.15em';
-
-        // Optimized for Split Screen (approx 350-400px width)
+        let size = '1.5rem', spacing = '0.05em';
         if (l <= 6) { size = '3.8rem'; spacing = '0.18em'; }
         else if (l <= 8) { size = '3.2rem'; spacing = '0.15em'; }
         else if (l <= 10) { size = '2.8rem'; spacing = '0.12em'; }
         else if (l <= 13) { size = '2.2rem'; spacing = '0.1em'; }
         else if (l <= 17) { size = '1.8rem'; spacing = '0.08em'; }
-        else { size = '1.5rem'; spacing = '0.05em'; }
-
         return `font-size: ${size}; letter-spacing: ${spacing};`;
     }
 
-    const menus = MENUS_DATA.filter(m => {
-        if (m.hidden) return false;
-        if (menuIds && !menuIds.includes(m.id)) return false;
-        return true;
-    });
+    // Keep the order the user picked them in
+    let menus = MENUS_DATA.filter(m => !m.hidden && (!menuIds || menuIds.includes(m.id)));
+    if (menuIds) menus.sort((a, b) => menuIds.indexOf(a.id) - menuIds.indexOf(b.id));
 
-    // Build a catalog lookup map for allergen resolution
-    const catalogMap = {};
-    (CATALOG_ITEMS || []).forEach(item => { catalogMap[item.t] = item; });
-
-    function getAllergenSup(item) {
-        let alStr = '';
-        if (typeof item === 'object' && item.al) {
-            alStr = item.al;
-        } else {
-            const name = typeof item === 'object' ? item.t : item;
-            const found = catalogMap[name];
-            if (found && found.al) alStr = found.al;
-        }
-        if (!alStr) return '';
-        const nums = alStr.match(/\d+/g);
-        return nums ? `<sup>(${nums.join('/')})</sup>` : '';
+    if (!menus.length) {
+        document.getElementById('pagesContainer').innerHTML =
+            '<p style="text-align:center; padding:80px; font-family:Montserrat, sans-serif; color:#666;">No hay menús que mostrar. Vuelve atrás y selecciona al menos uno.</p>';
+        return;
     }
 
-    /* helpers */
+    // Catalog sections ("elige 4 entrantes de la carta") are too long for a menu half:
+    // they are listed once in an annex page at the end.
+    const annexSections = new Map(); // key: category -> { title, items }
+
+    function supHtml(item, menu) {
+        const sup = dishSupplement(item);
+        if (!sup) return '';
+        return ` <span style="font-family:'Montserrat', sans-serif; font-size:0.7rem; color:var(--primary); font-weight:600;">(+${sup.toFixed(2)}€)</span>`;
+    }
+
     function allergenBar() {
         return `<div class="allergen-footer">
             <img src="img/Alergenos-removebg-preview.png" alt="Alérgenos">
-            <div class="footer-contact">${hotel.address} · Tel: ${hotel.tel} · ${hotel.web}</div>
+            <div class="footer-contact">${esc(hotel.address)} · Tel: ${esc(hotel.tel)} · ${esc(hotel.web)}</div>
+        </div>`;
+    }
+
+    function pageHeader() {
+        return `<div class="page-header">
+            <div class="page-header-txt">${esc(hotel.name)} · ${esc(titulo)}</div>
+            ${logo ? `<img src="${esc(logo)}" style="height:32px" alt="${esc(hotel.name)}">` : ''}
         </div>`;
     }
 
     function menuHalf(menu) {
+        const isPremium = menu.name.toUpperCase().includes('PREMIUM');
         let secs = '';
         (menu.sections || []).forEach(sec => {
             if (sec.hidden) return;
-            const items = sec.items || [];
+            const items = resolveSectionItems(sec);
+            if (!items.length) return;
             let dishes = '';
-            items.forEach(item => {
-                const t = typeof item === 'object' ? item.t : item;
-                const found = catalogMap[t];
-                let supHtml = '';
-                if (menu.name.toUpperCase().includes('PREMIUM') && found && found.sup > 0) {
-                    supHtml = ` <span style="font-family:'Montserrat', sans-serif; font-size:0.75rem; color:var(--primary); font-weight:600;">(+${found.sup.toFixed(2)}€)</span>`;
-                }
-                dishes += `<div class="sec-dish">${t}${getAllergenSup(item)}${supHtml}</div>`;
-            });
+
+            if (sectionUsesCatalog(sec) && items.length > 6) {
+                const cat = inferCategory(sec.title) || 'Selección';
+                if (!annexSections.has(cat)) annexSections.set(cat, { items });
+                const n = sec.limit || 1;
+                dishes = `<div class="sec-dish" style="font-style:italic;">A elegir ${n} ${n === 1 ? 'plato' : 'platos'} de nuestra selección (ver página final)</div>`;
+            } else {
+                items.forEach(item => {
+                    const t = dishTitle(item);
+                    dishes += `<div class="sec-dish">${esc(t)}${allergenSupHtml(item)}${isPremium ? supHtml(item) : ''}</div>`;
+                });
+            }
             secs += `<div class="sec-row">
-                <div class="sec-lbl">${sec.title}</div>
+                <div class="sec-lbl">${esc(sec.title)}</div>
                 ${dishes}
             </div>`;
         });
 
-        const showTotal = !menu.name.toUpperCase().includes('PREMIUM');
-
         return `<div class="menu-half">
-            <div class="menu-ttl">${menu.name}</div>
+            <div class="menu-ttl">${esc(menu.name)}</div>
             ${secs}
-            ${showTotal ? `
+            ${!isPremium ? `
             <div class="menu-price">
                 <div class="price-badge">${menu.price.toFixed(2)} €</div>
                 <div class="price-incl">IVA Incluido · Bodega y Bebidas incluidas</div>
@@ -311,15 +312,13 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="cover-body">
             <div class="cover-img"></div>
             <div class="cover-content">
-                ${logo ? `<img src="${logo}" class="cover-logo" alt="${hotel.name}">` : ''}
-                <div class="cover-title" style="${titleStyles(titulo)}">${titulo}</div>
-                <div class="cover-subtitle">Propuesta Gastronómica ${new Date().getFullYear()}</div>
+                ${logo ? `<img src="${esc(logo)}" class="cover-logo" alt="${esc(hotel.name)}">` : ''}
+                <div class="cover-title" style="${titleStyles(titulo)}">${esc(titulo)}</div>
+                <div class="cover-subtitle">Propuesta Gastronómica ${year}</div>
                 <div class="cover-divider"></div>
-                
-                ${cliente ? `<div style="font-family:'Cormorant Garamond', serif; font-size: 1.8rem; font-style: italic; color: var(--dark); margin-bottom: 10px;">${cliente}</div>` : ''}
-                ${fechaFmt ? `<div style="font-family:'Montserrat', sans-serif; font-size: 0.85rem; letter-spacing: 0.3em; color: var(--primary); font-weight: 600; margin-bottom: 40px; text-transform: uppercase;">${fechaFmt}</div>` : ''}
-                
-                <div class="cover-hotel-name">${hotel.name}</div>
+                ${cliente ? `<div style="font-family:'Cormorant Garamond', serif; font-size: 1.8rem; font-style: italic; color: var(--dark); margin-bottom: 10px;">${esc(cliente)}</div>` : ''}
+                ${fechaFmt ? `<div style="font-family:'Montserrat', sans-serif; font-size: 0.85rem; letter-spacing: 0.3em; color: var(--primary); font-weight: 600; margin-bottom: 40px; text-transform: uppercase;">${esc(fechaFmt)}</div>` : ''}
+                <div class="cover-hotel-name">${esc(hotel.name)}</div>
             </div>
         </div>
     </div>`;
@@ -330,10 +329,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const b = menus[i + 1] || null;
         html += `<div class="menu-page">
             <div class="content-body">
-                <div class="page-header">
-                    <div class="page-header-txt">${hotel.name} · ${titulo}</div>
-                    ${logo ? `<img src="${logo}" style="height:32px" alt="${hotel.name}">` : ''}
-                </div>
+                ${pageHeader()}
                 <div class="menus-area">
                     ${menuHalf(a)}
                     ${b ? `<div class="menu-divider"></div>${menuHalf(b)}` : ''}
@@ -342,6 +338,28 @@ document.addEventListener('DOMContentLoaded', () => {
             ${allergenBar()}
         </div>`;
     }
+
+    /* ── ANNEX: dishes to choose from (with supplements) ── */
+    annexSections.forEach((sec, cat) => {
+        const list = [...sec.items].sort((x, y) => dishSupplement(x) - dishSupplement(y) || dishTitle(x).localeCompare(dishTitle(y)));
+        const perPage = 42;
+        for (let p = 0; p < list.length; p += perPage) {
+            const chunk = list.slice(p, p + perPage);
+            html += `<div class="menu-page">
+                <div class="content-body">
+                    ${pageHeader()}
+                    <div class="menu-ttl" style="margin-top:10px;">${esc(cat === 'Entrante' ? 'Entrantes a elegir' : cat)}</div>
+                    <p style="text-align:center; font-family:'Cormorant Garamond', serif; font-style:italic; color:#777; margin-bottom:16px;">
+                        Los platos marcados con suplemento sustituyen a uno estándar e incrementan el precio por persona.
+                    </p>
+                    <div style="columns:2; column-gap:40px;">
+                        ${chunk.map(item => `<div class="sec-dish" style="text-align:left; break-inside:avoid; margin-bottom:6px;">${esc(dishTitle(item))}${allergenSupHtml(item)}${supHtml(item)}</div>`).join('')}
+                    </div>
+                </div>
+                ${allergenBar()}
+            </div>`;
+        }
+    });
 
     document.getElementById('pagesContainer').innerHTML = html;
 });
