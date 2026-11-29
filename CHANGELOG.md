@@ -3,6 +3,9 @@
 La versión actual se ve en el pie de la web y abajo del menú lateral del panel.
 Se define en `js/data.js` (`APP_VERSION`) y en el `?v=` de los scripts y estilos de cada HTML.
 
+## 2.6 · 29/11/2026
+- Pantalla de entrada: «¿Olvidaste la contraseña?» envía un correo; el enlace vuelve al panel para elegir una contraseña nueva.
+
 ## 2.5 · 29/11/2026
 - Crear contraseña: si el correo ya tiene cuenta, el panel lo avisa en lugar de decir que ha enviado un correo.
 

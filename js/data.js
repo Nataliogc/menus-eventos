@@ -3,7 +3,7 @@
  */
 
 // APP VERSION — súbela en cada cambio, cambia también ?v= en los <script>/<link> de los HTML y apunta qué cambió en CHANGELOG.md
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const APP_VERSION_DATE = '29/11/2026';
 
 function renderAppVersion() {
@@ -20,6 +20,18 @@ document.addEventListener('DOMContentLoaded', renderAppVersion);
 const SUPABASE_URL = 'https://moxvzltqkngmmbrwckqf.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_SyilgFxShzFpGSYrbYohIA_CbrBm7n1';
 const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+
+// Password-reset links come back with "type=recovery" in the URL; remember it before supabase-js cleans the URL.
+window.AUTH_RECOVERY = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
+window.AUTH_LINK_ERROR = (location.hash.match(/error_description=([^&]+)/) || [])[1] || null;
+if (supabaseClient) {
+    supabaseClient.auth.onAuthStateChange(event => {
+        if (event === 'PASSWORD_RECOVERY') {
+            window.AUTH_RECOVERY = true;
+            if (typeof showNewPasswordForm === 'function') showNewPasswordForm();
+        }
+    });
+}
 
 const CATALOG_ITEMS_DEFAULT = [
     { t: 'Croqueta de jamón con tomate cassé', category: 'Entrante', desc: 'Crujiente por fuera, cremosa por dentro.', ing: 'leche, jamón, harina, huevo', al: '3 Lácteos; 5 Cereales con gluten; 7 Huevo', sup: 0 },
@@ -481,4 +493,16 @@ async function signUpEditor(email, password) {
     });
     if (error) throw error;
     return data; // data.session is null when e-mail confirmation is required
+}
+
+async function sendPasswordReset(email) {
+    if (!supabaseClient) throw new Error('Sin conexión con la nube.');
+    const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) throw error;
+}
+
+async function setNewPassword(password) {
+    const { data, error } = await supabaseClient.auth.updateUser({ password });
+    if (error) throw error;
+    return data.user;
 }

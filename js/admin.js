@@ -81,6 +81,20 @@ async function ensureLogin() {
         overlay.classList.add('active');
         return;
     }
+    if (window.AUTH_LINK_ERROR) {
+        overlay.classList.add('active');
+        const d = decodeURIComponent(window.AUTH_LINK_ERROR.replace(/\+/g, ' '));
+        showLoginError(/expired|invalid/i.test(d)
+            ? 'El enlace del correo ha caducado o ya se usó. Pide otro con «¿Olvidaste la contraseña?».'
+            : 'El enlace del correo no es válido: ' + d);
+        history.replaceState(null, '', location.pathname);
+        return;
+    }
+    if (window.AUTH_RECOVERY) {
+        overlay.classList.add('active');
+        showNewPasswordForm();
+        return;
+    }
     const user = await getCurrentUser();
     if (user && await isAuthorizedEditor()) {
         setEditor(user);
@@ -103,6 +117,76 @@ function showLoginError(msg) {
     const el = document.getElementById('loginError');
     el.textContent = msg;
     el.hidden = !msg;
+}
+
+let recoveryMode = false;
+
+function showNewPasswordForm() {
+    recoveryMode = true;
+    signupMode = false;
+    document.getElementById('loginOverlay').classList.add('active');
+    document.getElementById('loginEmail').closest('.admin-form-group').hidden = true;
+    document.getElementById('loginEmail').required = false;
+    document.getElementById('loginPassword2Group').hidden = false;
+    document.getElementById('loginPassword2').required = true;
+    document.getElementById('loginPassword').autocomplete = 'new-password';
+    document.getElementById('loginPassword').previousElementSibling.textContent = 'Nueva contraseña';
+    document.getElementById('loginSub').textContent = 'Elige tu nueva contraseña (mínimo 8 caracteres). Será la misma para tus otras apps de este proyecto.';
+    document.getElementById('loginBtn').textContent = 'Guardar contraseña';
+    document.getElementById('loginForgot').hidden = true;
+    document.getElementById('loginSwitch').hidden = true;
+    showLoginError('');
+    showLoginInfo('');
+    setTimeout(() => document.getElementById('loginPassword').focus(), 50);
+}
+
+async function handleNewPassword() {
+    const p1 = document.getElementById('loginPassword').value;
+    const p2 = document.getElementById('loginPassword2').value;
+    if (p1 !== p2) { showLoginError('Las contraseñas no coinciden.'); return; }
+    const btn = document.getElementById('loginBtn');
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    try {
+        const user = await setNewPassword(p1);
+        history.replaceState(null, '', location.pathname);
+        window.AUTH_RECOVERY = false;
+        if (await isAuthorizedEditor()) {
+            location.reload(); // vuelve a cargar el panel ya con la sesión iniciada
+        } else {
+            await signOutEditor();
+            showLoginError('Contraseña cambiada, pero este correo no tiene permiso para editar los menús.');
+        }
+    } catch (err) {
+        const m = String(err?.message || err);
+        if (/should be different/i.test(m)) showLoginError('La nueva contraseña debe ser distinta de la anterior.');
+        else if (/session|expired|jwt/i.test(m)) showLoginError('El enlace ha caducado. Pide otro con «¿Olvidaste la contraseña?».');
+        else showLoginError('No se pudo cambiar la contraseña: ' + m);
+    } finally {
+        btn.disabled = false; btn.textContent = 'Guardar contraseña';
+    }
+}
+
+async function forgotPassword() {
+    const email = document.getElementById('loginEmail').value.trim();
+    showLoginError('');
+    showLoginInfo('');
+    if (!email || !document.getElementById('loginEmail').checkValidity()) {
+        showLoginError('Escribe tu correo arriba y vuelve a pulsar «¿Olvidaste la contraseña?».');
+        document.getElementById('loginEmail').focus();
+        return;
+    }
+    const link = document.getElementById('loginForgot');
+    link.disabled = true;
+    try {
+        await sendPasswordReset(email);
+        showLoginInfo(`Si ${email} tiene cuenta, te llegará un correo para elegir una contraseña nueva. Mira también en correo no deseado. El enlace te traerá de vuelta aquí.`);
+    } catch (err) {
+        const m = String(err?.message || err);
+        if (/rate limit|seconds/i.test(m)) showLoginError('Ya se envió un correo hace poco. Espera un minuto y vuelve a intentarlo.');
+        else showLoginError('No se pudo enviar el correo: ' + m);
+    } finally {
+        link.disabled = false;
+    }
 }
 
 let signupMode = false;
@@ -167,6 +251,7 @@ async function handleSignup() {
 
 async function handleLogin(e) {
     e.preventDefault();
+    if (recoveryMode) { showLoginError(''); return handleNewPassword(); }
     if (signupMode) { showLoginError(''); return handleSignup(); }
     const btn = document.getElementById('loginBtn');
     const email = document.getElementById('loginEmail').value.trim();
