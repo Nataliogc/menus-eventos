@@ -1,7 +1,10 @@
 # Historial de versiones
 
 La versión actual se ve en el pie de la web y abajo del menú lateral del panel.
-Se define en `js/data.js` (`APP_VERSION`).
+Se define en `js/data.js` (`APP_VERSION`) y en el `?v=` de los scripts y estilos de cada HTML.
+
+## 2.2 · 29/11/2026
+- Los navegadores cargan siempre los archivos de la versión actual (antes podían mezclar la página nueva con código antiguo guardado en caché).
 
 ## 2.1 · 29/11/2026
 - Nuevo diseño del panel de administración, a juego con la carta impresa (verde y tipografía serif).

@@ -2,8 +2,8 @@
  * DATA.JS - Centralized storage for menus and items
  */
 
-// APP VERSION — súbela en cada cambio y apunta qué cambió en CHANGELOG.md
-const APP_VERSION = '2.1';
+// APP VERSION — súbela en cada cambio, cambia también ?v= en los <script>/<link> de los HTML y apunta qué cambió en CHANGELOG.md
+const APP_VERSION = '2.2';
 const APP_VERSION_DATE = '29/11/2026';
 
 function renderAppVersion() {
