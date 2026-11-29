@@ -3,6 +3,9 @@
 La versión actual se ve en el pie de la web y abajo del menú lateral del panel.
 Se define en `js/data.js` (`APP_VERSION`) y en el `?v=` de los scripts y estilos de cada HTML.
 
+## 2.5 · 29/11/2026
+- Crear contraseña: si el correo ya tiene cuenta, el panel lo avisa en lugar de decir que ha enviado un correo.
+
 ## 2.4 · 29/11/2026
 - Pantalla de entrada: opción «¿Primera vez? Crear contraseña» para crear la cuenta desde el propio panel.
 

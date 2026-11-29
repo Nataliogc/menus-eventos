@@ -138,6 +138,12 @@ async function handleSignup() {
         const data = await signUpEditor(email, p1);
         document.getElementById('loginPassword').value = '';
         document.getElementById('loginPassword2').value = '';
+        // Supabase answers "ok" without sending anything when the e-mail already has an account
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+            toggleSignupMode();
+            showLoginInfo('Este correo ya tiene cuenta. Inicia sesión con tu contraseña de siempre (la misma de tus otras apps de este proyecto).');
+            return;
+        }
         if (data.session) {
             if (await isAuthorizedEditor()) { setEditor(data.user); return; }
             await signOutEditor();

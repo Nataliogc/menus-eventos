@@ -3,7 +3,7 @@
  */
 
 // APP VERSION — súbela en cada cambio, cambia también ?v= en los <script>/<link> de los HTML y apunta qué cambió en CHANGELOG.md
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 const APP_VERSION_DATE = '29/11/2026';
 
 function renderAppVersion() {
